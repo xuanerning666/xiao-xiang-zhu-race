@@ -210,7 +210,7 @@
         <summary>连不上怎么办？点这里看</summary>
         <ul class="rules">
           <li>先确认房间号没输错，创建房间的朋友还停留在房间页面（不要关掉或切后台太久）。</li>
-          <li>联机走公共中继服务器转发，不需要两个人直连，校园网一般也能用。加入时页面会显示连的是哪个中继、卡在哪一步。</li>
+          <li>联机优先走专属中继服务器转发（更快），连不上会自动换公共中继，不需要两个人直连，校园网一般也能用。加入时页面会显示连的是哪个中继、卡在哪一步。</li>
           <li>如果提示「连上了中继，但没找到房主」，可能是两个人能连上的中继不一样，换个人创建房间再试。</li>
           <li>如果所有中继都连不上，换手机流量或家里 Wi-Fi 再试；先玩下面的单人练习也可以。</li>
           <li>延迟高的时候画面会做平滑处理：自己的猪立刻响应按键，对方的位置是估算的，胜负以房主的判定为准。</li>
@@ -357,7 +357,8 @@
 "use strict";
 /* =====================================================================
    小香猪双人竞速 · 联机版（单文件静态页，可直接放到 GitHub Pages）
-   联机方式：公共 MQTT 中继（WebSocket）转发消息，无自有后端，不用直连。
+   联机方式：优先走自有 Cloudflare Worker 中继（WebSocket，无限速），
+   连不上时自动回退公共 MQTT 中继；都不用两个人直连。
    房主是权威端：随机地图种子、双方物理模拟、道具拾取/使用、胜负判定
    都由房主计算并同步给客人。客人端做延迟平滑（实测延迟可达 580ms）：
    自己的猪本地立即响应按键预测，快照纠正先和「同一时刻的历史位置」比，
@@ -1386,10 +1387,13 @@ function runnerSnapshot(r){
 function sendSnapshot(events,force){
   if(!race || race.mode!=="host" || !net.peerId) return;
   var now=performance.now();
-  // ~9 snapshots/sec: public MQTT brokers rate-limit each connection
-  // to about 10 messages/sec and silently drop the excess. The guest
-  // extrapolates + smooths between snapshots, so 110ms stays fluid.
-  if(!force && now-race.lastSnapSentAt<110) return;
+  // Snapshot rate depends on the relay: the own Cloudflare relay has no
+  // rate limit, so ~20/sec (50ms). Public MQTT brokers rate-limit each
+  // connection to about 10 messages/sec and silently drop the excess,
+  // so stay at ~9/sec (110ms) there; the guest extrapolates + smooths
+  // between snapshots either way.
+  var snapGap=net.transport==="cf"?50:110;
+  if(!force && now-race.lastSnapSentAt<snapGap) return;
   race.lastSnapSentAt=now;
   var itemsMask=0;
   race.sharedItems.forEach(function(i){ itemsMask|=(1<<i); });
@@ -1868,16 +1872,25 @@ function stepRace(now,dt){
   updateHud(false);
   updateRotateHint();
 }
-// ---------------- networking (MQTT relay over WebSocket) ----------------
-/* 联机传输：公共 MQTT 中继（WebSocket），不再用 WebRTC 点对点直连——
-   直连在国内网络/校园网下经常被拦（真机实测加入超时）。
-   房间号对应 topic：xxz-pig-race/v1/<房间号>/h2g（房主→客人）和 /g2h（客人→房主）。
-   双方按同一顺序尝试多个公共 broker，客人会逐个中继找房主，直到找到为止；
+// ---------------- networking (own WS relay first, MQTT fallback) ----------------
+/* 联机传输：优先走自有 Cloudflare Worker 中继（Durable Object 房间，
+   wss://pig-race.xuanerning666.workers.dev/room/<房间号>?role=host|guest，
+   消息原样转发给房间里其他连接，加入/离开时有 peer-joined/peer-left 通知）。
+   它没有公共 broker 的限速，所以快照可发约 20 条/秒（50ms 一次）、
+   客人按键最密 33ms 一次、心跳 200ms，延迟也低得多（公共中继实测约 900ms）。
+   专属中继连不上时回退公共 MQTT 中继（WebSocket）：房间号对应 topic
+   xxz-pig-race/v1/<房间号>/h2g（房主→客人）和 /g2h（客人→房主），
+   快照降到约 9 条/秒（110ms）、按键最密 55ms、心跳 350ms，
+   因为公共 broker 对单条连接限速约 10 条/秒（实测），超了会静默丢消息。
+   不用 WebRTC 点对点直连——直连在国内网络/校园网下经常被拦（真机实测加入超时）。
+   双方按同一顺序尝试中继（专属中继在最前），客人逐个中继找房主直到找到；
+   房主在专属中继上时还会同时在公共中继上「守候」，这样朋友那边连不上
+   专属中继、回退到公共中继时也能找到房主，房主随即切到那条连接继续。
    断线后自动重连/换中继继续找，界面上会显示连的是哪个中继、卡在哪一步。
-   公共 broker 对单条连接限速约 10 条/秒（实测），所以快照约 9 条/秒
-   （110ms 一次），客人按键变化立即发（最密 55ms 一次）、心跳 350ms。
-   延迟靠客人端预测+平滑吸收（见文件头），不靠堆消息频率。 */
+   延迟靠客人端预测+平滑吸收（见文件头）。 */
+var CF_RELAY_BASE="wss://pig-race.xuanerning666.workers.dev/room/";
 var BROKERS=[
+  { name:"专属中继",  kind:"cf" },
   { name:"EMQX国内",  url:"wss://broker-cn.emqx.io:8084/mqtt" },
   { name:"EMQX全球",  url:"wss://broker.emqx.io:8084/mqtt" },
   { name:"HiveMQ",    url:"wss://broker.hivemq.com:8884/mqtt" },
@@ -1889,7 +1902,8 @@ var net={
   role:null, code:"", oppName:"",
   myId:"",          // hostId（房主）或 gid（客人），整个会话不变
   peerId:"",        // 房主侧：已接受的客人 gid；客人侧：房主 hostId
-  client:null, brokerIdx:-1, brokerName:"",
+  client:null, brokerIdx:-1, brokerName:"", transport:"", // "cf" | "mqtt"
+  standbyClient:null, standbyBrokerIdx:-1, standbyStarting:false,
   state:"idle",     // idle | connecting | online | reconnecting | searching
   myReady:false, oppReady:false, winsHost:0, winsGuest:0,
   rtt:null, token:0, phase:"room", intentionalClose:false,
@@ -2088,6 +2102,79 @@ function mqttClient(url,onMessage,onDrop){
   return api;
 }
 
+/* Client for the own Cloudflare relay. Same interface as mqttClient so
+   the rest of the net code doesn't care which transport is in use:
+   subscribe() is a no-op (joining the room URL is the subscription) and
+   publish() ignores the MQTT topic. The worker forwards every message
+   to the other connection in the room and sends peer-joined/peer-left
+   notices, which handleNetMessage deals with. */
+function wsRelayClient(code,role,onMessage,onDrop){
+  var ws=null;
+  var connected=false, established=false, closed=false, dropFired=false;
+  var lastSentAt=0;
+  function fireDrop(){
+    if(dropFired || closed || !established) return;
+    dropFired=true; connected=false;
+    onDrop();
+  }
+  var api={
+    connect:function(timeoutMs){
+      return new Promise(function(resolve,reject){
+        var settled=false;
+        var timer=setTimeout(function(){
+          if(settled) return; settled=true;
+          try{ if(ws) ws.close(); }catch(e){}
+          reject(new Error("连接超时"));
+        },timeoutMs);
+        function fail(msg){
+          if(settled) return; settled=true; clearTimeout(timer);
+          reject(new Error(msg));
+        }
+        try{ ws=new WebSocket(CF_RELAY_BASE+encodeURIComponent(code)+"?role="+role); }
+        catch(e){ fail("浏览器不支持 WebSocket"); return; }
+        ws.onopen=function(){
+          if(settled) return; settled=true; clearTimeout(timer);
+          connected=true; established=true;
+          lastSentAt=performance.now();
+          resolve();
+        };
+        ws.onerror=function(){
+          if(!established) fail("连不上");
+          else fireDrop();
+        };
+        ws.onclose=function(){
+          if(!established) fail("连接被断开");
+          else fireDrop();
+        };
+        ws.onmessage=function(ev){
+          var obj=null;
+          try{ obj=JSON.parse(ev.data); }catch(e){}
+          if(obj) onMessage(obj);
+        };
+      });
+    },
+    subscribe:function(topic,timeoutMs){
+      return connected?Promise.resolve():Promise.reject(new Error("还没连上中继"));
+    },
+    publish:function(topic,text){
+      if(!connected || !ws || ws.readyState!==1) return false;
+      try{ ws.send(text); lastSentAt=performance.now(); return true; }
+      catch(e){ return false; }
+    },
+    maybePing:function(){
+      // Keep an idle socket warm; the peer ignores messages without `from`.
+      if(connected && performance.now()-lastSentAt>20000)
+        api.publish("","{\"t\":\"__keepalive\"}");
+    },
+    close:function(){
+      closed=true; connected=false;
+      try{ if(ws) ws.close(); }catch(e){}
+    },
+    isConnected:function(){ return connected; }
+  };
+  return api;
+}
+
 function topicFor(dir){ return "xxz-pig-race/v1/"+net.code+"/"+dir; }
 function pubTopic(){ return topicFor(net.role==="host"?"h2g":"g2h"); }
 function subTopic(){ return topicFor(net.role==="host"?"g2h":"h2g"); }
@@ -2106,15 +2193,16 @@ function oneWayMs(){
   return net.rtt===null?140:clamp(net.rtt/2,25,450);
 }
 /* Guest input: key changes go out immediately (a press must not sit in a
-   coalescing queue on top of a 580ms relay), capped at one publish per
-   55ms so mashing can't trip the broker rate limit; a trailing send
-   carries the final state. jumpSeq/useSeq counters ride along, so no
-   press is ever lost. Each input is stamped for the snapshot RTT echo,
-   and acks the last snapshot so the host can measure latency too. */
+   coalescing queue on top of relay latency), capped at one publish per
+   33ms on the own relay / 55ms on MQTT (so mashing can't trip the public
+   broker rate limit); a trailing send carries the final state.
+   jumpSeq/useSeq counters ride along, so no press is ever lost. Each
+   input is stamped for the snapshot RTT echo, and acks the last
+   snapshot so the host can measure latency too. */
 function sendInputSoon(){
   if(net.role!=="guest" || !net.client || !net.client.isConnected()) return;
   var now=performance.now();
-  var wait=55-(now-lastInputSentAt);
+  var wait=(net.transport==="cf"?33:55)-(now-lastInputSentAt);
   if(wait<=0){
     lastInputSentAt=now;
     sendNet({ t:"input", left:input.left, right:input.right, jumpHeld:input.jumpHeld,
@@ -2143,8 +2231,9 @@ function destroyNet(delayCloseMs){
     if(delayCloseMs) setTimeout(function(){ c.close(); },delayCloseMs);
     else c.close();
   }
+  closeStandby();
   net.role=null; net.code=""; net.oppName=""; net.myId=""; net.peerId="";
-  net.brokerIdx=-1; net.brokerName=""; net.state="idle";
+  net.brokerIdx=-1; net.brokerName=""; net.transport=""; net.state="idle";
   net.myReady=false; net.oppReady=false; net.rtt=null; net.phase="room";
   net.welcomed=false; net.searchFound=false; net.joinFull=false;
   net.lastGuestInputTs=0; net.lastSnapSentAtHost=0; net.lastSnapReceivedAt=0;
@@ -2166,14 +2255,20 @@ function brokerOrderFrom(idx){
   for(var i=0;i<BROKERS.length;i++) if(i!==idx) order.push(i);
   return order;
 }
-/* Connect to one broker and subscribe to this role's room topic. */
+function makeRelayClient(idx,onMessage,onDrop){
+  var broker=BROKERS[idx];
+  if(broker.kind==="cf") return wsRelayClient(net.code,net.role,onMessage,onDrop);
+  return mqttClient(broker.url,onMessage,onDrop);
+}
+/* Connect to one relay (own CF relay first, then MQTT brokers) and
+   subscribe to this role's room topic (a no-op on the CF relay). */
 function connectBroker(idx,token){
   var broker=BROKERS[idx];
-  var client=mqttClient(broker.url,handleNetMessage,function(){
+  var client=makeRelayClient(idx,handleNetMessage,function(){
     if(token!==net.token || net.intentionalClose) return;
     if(net.client===client) net.client=null;
     if(net.state==="online"){
-      if(net.role==="host") hostReconnect();
+      if(net.role==="host"){ closeStandby(); hostReconnect(); }
       else if(net.role==="guest") guestSearch();
     }
     // connecting/searching/reconnecting loops notice net.client===null themselves
@@ -2183,11 +2278,87 @@ function connectBroker(idx,token){
   }).then(function(){
     if(token!==net.token){ client.close(); throw new Error("已取消"); }
     net.client=client; net.brokerIdx=idx; net.brokerName=broker.name;
+    net.transport=broker.kind==="cf"?"cf":"mqtt";
     return client;
   }).catch(function(err){
     try{ client.close(); }catch(e){}
     throw err;
   });
+}
+/* Host standby: while the host waits on the own CF relay, also listen on
+   the first reachable public MQTT broker. If the friend's network can't
+   reach the CF relay they fall back to MQTT — without this they'd never
+   find the host. A hello on the standby promotes it to the main
+   connection (and the CF socket is closed); once a guest is in on the
+   main connection the standby is closed. */
+function closeStandby(){
+  var c=net.standbyClient;
+  net.standbyClient=null; net.standbyBrokerIdx=-1;
+  if(c){ try{ c.close(); }catch(e){} }
+}
+async function startHostStandby(){
+  if(net.role!=="host" || net.transport!=="cf" || net.peerId) return;
+  if(net.standbyClient || net.standbyStarting) return;
+  net.standbyStarting=true;
+  var token=net.token;
+  try{
+    for(var i=1;i<BROKERS.length;i++){
+      if(token!==net.token || net.role!=="host" || net.transport!=="cf" ||
+         net.peerId || net.standbyClient) return;
+      var idx=i;
+      var client=makeRelayClient(idx,function(msg){
+        handleStandbyMessage(msg,client,idx);
+      },function(){
+        if(token!==net.token || net.intentionalClose) return;
+        if(net.client===client){
+          // This standby was promoted to the main connection.
+          net.client=null;
+          if(net.state==="online") hostReconnect();
+        } else if(net.standbyClient===client){
+          net.standbyClient=null; net.standbyBrokerIdx=-1;
+          // Still waiting for a guest on CF: re-arm the standby.
+          setTimeout(startHostStandby,1500);
+        }
+      });
+      try{
+        await client.connect(5500);
+        await client.subscribe(subTopic(),3000);
+      }catch(err){
+        try{ client.close(); }catch(e){}
+        continue;
+      }
+      if(token!==net.token || net.role!=="host" || net.transport!=="cf" ||
+         net.peerId || net.standbyClient){
+        try{ client.close(); }catch(e){}
+        return;
+      }
+      net.standbyClient=client; net.standbyBrokerIdx=idx;
+      return;
+    }
+  }finally{
+    net.standbyStarting=false;
+  }
+}
+function handleStandbyMessage(msg,client,idx){
+  if(net.client===client){ handleNetMessage(msg); return; } // promoted
+  if(net.standbyClient!==client || net.role!=="host") return;
+  if(net.state!=="online") return; // mid-reconnect; guest re-hellos anyway
+  if(!msg || msg.t!=="hello" || typeof msg.from!=="string") return;
+  if(net.peerId && net.peerId!==msg.from){
+    // Room already full on the main connection: say so on this one too.
+    try{
+      client.publish(pubTopic(),JSON.stringify(
+        { t:"full", to:msg.from, from:net.myId }));
+    }catch(e){}
+    return;
+  }
+  // Friend reached us via MQTT: make that the main connection.
+  var old=net.client;
+  net.client=client; net.brokerIdx=idx; net.brokerName=BROKERS[idx].name;
+  net.transport="mqtt";
+  net.standbyClient=null; net.standbyBrokerIdx=-1;
+  if(old && old!==client){ try{ old.close(); }catch(e){} }
+  handleNetMessage(msg);
 }
 function dropCurrentClient(){
   var c=net.client; net.client=null;
@@ -2223,6 +2394,7 @@ async function createRoom(){
     setStatus("room-status","房间创建好啦！（中继："+net.brokerName+"）把邀请链接或房间号发给朋友，等 TA 加入。","ok");
     showScreen("room");
     updateRoomUi();
+    startHostStandby(); // no-op unless we're on the CF relay
     return;
   }
   if(token!==net.token) return;
@@ -2331,6 +2503,7 @@ async function hostReconnect(){
       if(screen==="race") showToast("中继重新连上啦（"+net.brokerName+"）");
       else setStatus("room-status","中继重新连上啦（"+net.brokerName+"），房间号不变。","ok");
       updateRoomUi();
+      startHostStandby(); // re-arm if back on CF with no guest yet
       return;
     }
   }
@@ -2502,6 +2675,7 @@ function onGuestLeft(){
     setStatus("room-status","朋友离开了，可以等新朋友用同一个房间号加入。","");
     updateRoomUi();
   }
+  startHostStandby(); // let a returning/new guest find us via MQTT too
 }
 function onHostLeft(reason){
   var wasRacing=screen==="race"&&race&&!race.done;
@@ -2526,13 +2700,27 @@ function onHostLeft(reason){
 }
 
 function handleNetMessage(msg){
-  if(!msg || typeof msg.t!=="string" || typeof msg.from!=="string") return;
+  if(!msg || typeof msg.t!=="string") return;
+  // CF relay presence notices (no `from`). peer-left is not acted on
+  // directly: the peer may just be reconnecting, and the silence
+  // watchdog + auto-reconnect already cover a real departure with a
+  // grace period. peer-joined as guest means the host (re)arrived in
+  // the room, so say hello right away instead of waiting for the
+  // next retry tick.
+  if(msg.t==="peer-joined"){
+    if(net.role==="guest" && msg.role==="host" && !net.welcomed)
+      sendNet({ t:"hello", name:myName() });
+    return;
+  }
+  if(msg.t==="peer-left" || msg.t==="__keepalive") return;
+  if(typeof msg.from!=="string") return;
   var now=performance.now();
   if(net.role==="host"){
     if(msg.t==="hello"){
       if(!net.peerId || net.peerId===msg.from){
         var isNew=net.peerId!==msg.from;
         net.peerId=msg.from;
+        closeStandby(); // guest is in on the main connection
         net.oppName=String(msg.name||"朋友").slice(0,8);
         net.lastPeerMsgAt=now;
         if(isNew){ net.oppReady=false; net.lastJumpSeq=0; net.lastUseSeq=0; }
@@ -2806,6 +2994,7 @@ function backToRoomBoth(){
 setInterval(function(){
   if(!net.role || net.state==="idle" || net.state==="connecting") return;
   if(net.client) net.client.maybePing();
+  if(net.standbyClient) net.standbyClient.maybePing();
   var now=performance.now();
   var racing=screen==="race"&&race&&!race.done;
   if(net.state==="online"){
@@ -2964,7 +3153,8 @@ function frame(now){
   if(screen==="race" && race){
     stepRace(now,dt);
     // Guest input heartbeat so the host knows the stream is alive.
-    if(race.mode==="guest" && !race.done && now-lastInputSentAt>350) sendInputSoon();
+    if(race.mode==="guest" && !race.done &&
+       now-lastInputSentAt>(net.transport==="cf"?200:350)) sendInputSoon();
   } else if(screen==="home"){
     drawHero(now);
   }
