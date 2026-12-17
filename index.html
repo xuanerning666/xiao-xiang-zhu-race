@@ -69,6 +69,7 @@
   .status{
     display:none;margin-top:14px;border-radius:14px;padding:12px 14px;font-size:14px;
     font-weight:700;line-height:1.55;background:#fff3d6;color:#7a5510;border:2px solid #ffe1a0;
+    white-space:pre-line;word-break:break-word;
   }
   .status.show{display:block}
   .status.err{background:#ffe3e3;color:#8f2432;border-color:#ffb3ba}
@@ -209,9 +210,9 @@
         <summary>连不上怎么办？点这里看</summary>
         <ul class="rules">
           <li>先确认房间号没输错，创建房间的朋友还停留在房间页面（不要关掉或切后台太久）。</li>
-          <li>联机是两个人的浏览器直接连接，校园网、公司网有时会拦。可以换手机流量或家里 Wi-Fi 再试。</li>
-          <li>两个人刷新页面重新创建 / 加入一次，很多问题就好了。</li>
-          <li>还是不行的话，先玩下面的单人练习，换个网络再联机。</li>
+          <li>联机走公共中继服务器转发，不需要两个人直连，校园网一般也能用。加入时页面会显示连的是哪个中继、卡在哪一步。</li>
+          <li>如果提示「连上了中继，但没找到房主」，可能是两个人能连上的中继不一样，换个人创建房间再试。</li>
+          <li>如果所有中继都连不上，换手机流量或家里 Wi-Fi 再试；先玩下面的单人练习也可以。</li>
         </ul>
       </details>
     </div>
@@ -343,6 +344,7 @@
       <div class="overlay-card">
         <h2 id="disconnect-title">对方断线了</h2>
         <p id="disconnect-detail">连接断开了，这一局没法继续。回主页重新创建房间，或者先和电脑猪练一局。</p>
+        <button class="btn" id="btn-disconnect-room" type="button" style="display:none">回房间等朋友</button>
         <button class="btn" id="btn-disconnect-solo" type="button">和电脑猪练一局</button>
         <button class="btn secondary" id="btn-disconnect-home" type="button">回主页</button>
       </div>
@@ -354,7 +356,7 @@
 "use strict";
 /* =====================================================================
    小香猪双人竞速 · 联机版（单文件静态页，可直接放到 GitHub Pages）
-   联机方式：PeerJS 公共信令 + WebRTC DataChannel 点对点直连，无自有后端。
+   联机方式：公共 MQTT 中继（WebSocket）转发消息，无自有后端，不用直连。
    房主是权威端：随机地图种子、双方物理模拟、道具拾取/使用、胜负判定
    都由房主计算并同步给客人；客人本地预测自己的猪，收到快照再校正。
    ===================================================================== */
@@ -1222,7 +1224,7 @@ function initRace(mode,seed,mySlot,oppName,startDelayMs){
     counted:4, fullSlotToastAt:0,
     oppSnapPrev:null, oppSnapCur:null, oppBerries:0, oppHeld:null,
     authRaceMs:0, authAt:0, paused:false, lastSnapSentAt:0,
-    danger:false, raceMsShown:0
+    danger:false, raceMsShown:0, raceId:0, doneAt:0
   };
   input.left=false; input.right=false; input.jumpHeld=false;
   input.jumpQueued=false; input.useQueued=false;
@@ -1288,13 +1290,14 @@ function useHeldItem(user,victim,who){
 function finishAuthoritative(winnerWho,reason,raceMs){
   // winnerWho: "me" | "opp" from the simulating screen (solo/host)
   if(!race || race.done) return;
-  race.done=true;
+  race.done=true; race.doneAt=performance.now();
   var events=[];
   if(race.mode==="host"){
     var winnerRole=winnerWho==="me"?"host":"guest";
     if(winnerRole==="host") net.winsHost++; else net.winsGuest++;
     net.myReady=false; net.oppReady=false;
-    sendNet({ t:"result", winner:winnerRole, reason:reason, raceMs:Math.round(raceMs),
+    sendResultWithRepeat({ t:"result", raceId:net.raceId, winner:winnerRole,
+              reason:reason, raceMs:Math.round(raceMs),
               hostBerries:race.me.berries, guestBerries:race.opp.berries,
               winsHost:net.winsHost, winsGuest:net.winsGuest });
     sendSnapshot(events,true);
@@ -1355,14 +1358,16 @@ function runnerSnapshot(r){
            shieldT:r.shieldT, cp:r.checkpointX, fin:r.finished };
 }
 function sendSnapshot(events,force){
-  if(!race || race.mode!=="host") return;
+  if(!race || race.mode!=="host" || !net.peerId) return;
   var now=performance.now();
-  if(!force && now-race.lastSnapSentAt<33) return;
+  // ~8 snapshots/sec: public MQTT brokers rate-limit each connection
+  // to about 10 messages/sec and silently drop the excess.
+  if(!force && now-race.lastSnapSentAt<130) return;
   race.lastSnapSentAt=now;
   var itemsMask=0;
   race.sharedItems.forEach(function(i){ itemsMask|=(1<<i); });
   sendNet({
-    t:"snap",
+    t:"snap", raceId:net.raceId,
     raceMs:race.simMs>0?Math.round(race.simMs):Math.round(now-race.startAt),
     paused:race.paused,
     host:runnerSnapshot(race.me), guest:runnerSnapshot(race.opp),
@@ -1473,10 +1478,10 @@ function oppView(now){
   if(prev && cur.at>prev.at){
     var span=(cur.at-prev.at)/1000;
     var vx=(cur.s.x-prev.s.x)/span, vy=(cur.s.y-prev.s.y)/span;
-    var ext=clamp(age,0,0.12);
+    var ext=clamp(age,0,0.22);
     x+=vx*ext; y+=vy*ext;
   } else {
-    x+=cur.s.vx*clamp(age,0,0.12);
+    x+=cur.s.vx*clamp(age,0,0.22);
   }
   return { x:x,y:y,facing:cur.s.f,runPhase:cur.s.ph+age*8,airborne:cur.s.air,
            fx:cur.s.fx,squash:cur.s.sq };
@@ -1592,7 +1597,10 @@ function stepRace(now,dt){
   }
   if(race.mode==="guest"){
     var snapStale=race.authAt>0 && now-race.authAt>3000 && !race.done && wallMs>0;
-    if(race.paused){
+    if(net.state==="searching" && !race.done){
+      $("paused-text").textContent="连接断了，正在自动重新连接房主…";
+      $("paused-banner").style.display="flex";
+    } else if(race.paused){
       $("paused-text").textContent="网络卡住了，房主暂停了比赛，等一下…";
       $("paused-banner").style.display="flex";
     } else if(snapStale){
@@ -1636,7 +1644,9 @@ function stepRace(now,dt){
   var events=[];
   if(wallMs>=0 && !race.done){
     if(race.mode==="guest"){
-      if(!race.paused) stepGuestPrediction(now,dt,clockMs);
+      // Freeze prediction while reconnecting: the host has paused the
+      // authoritative race too, so running ahead would just snap back.
+      if(!race.paused && net.state==="online") stepGuestPrediction(now,dt,clockMs);
     } else {
       events=stepAuthoritative(now,dt,clockMs);
     }
@@ -1667,62 +1677,49 @@ function stepRace(now,dt){
     }
   }
 
-  if(race.mode==="host" && wallMs>-3600) sendSnapshot(events,false);
+  if(race.mode==="host" && wallMs>-3600 &&
+     (!race.done || now-(race.doneAt||0)<1600)) sendSnapshot(events,false);
   race.raceMsShown=clockMs;
   paintRace(now,clockMs);
   updateHud(false);
   updateRotateHint();
 }
-// ---------------- networking (PeerJS + WebRTC) ----------------
-var PEER_PREFIX="xxz-pig-race-v1-";
+// ---------------- networking (MQTT relay over WebSocket) ----------------
+/* 联机传输：公共 MQTT 中继（WebSocket），不再用 WebRTC 点对点直连——
+   直连在国内网络/校园网下经常被拦（真机实测加入超时）。
+   房间号对应 topic：xxz-pig-race/v1/<房间号>/h2g（房主→客人）和 /g2h（客人→房主）。
+   双方按同一顺序尝试多个公共 broker，客人会逐个中继找房主，直到找到为止；
+   断线后自动重连/换中继继续找，界面上会显示连的是哪个中继、卡在哪一步。
+   公共 broker 对单条连接限速约 10 条/秒（实测），所以快照和输入都控制在
+   约 8 条/秒以内：快照 130ms 一次，客人输入合并发送、心跳 250ms。 */
+var BROKERS=[
+  { name:"EMQX国内",  url:"wss://broker-cn.emqx.io:8084/mqtt" },
+  { name:"EMQX全球",  url:"wss://broker.emqx.io:8084/mqtt" },
+  { name:"HiveMQ",    url:"wss://broker.hivemq.com:8884/mqtt" },
+  { name:"Mosquitto", url:"wss://test.mosquitto.org:8081/mqtt" },
+  { name:"Eclipse",   url:"wss://mqtt.eclipseprojects.io:443/mqtt" }
+];
 var CODE_ALPHABET="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 var net={
-  role:null, peer:null, conn:null, code:"", oppName:"",
+  role:null, code:"", oppName:"",
+  myId:"",          // hostId（房主）或 gid（客人），整个会话不变
+  peerId:"",        // 房主侧：已接受的客人 gid；客人侧：房主 hostId
+  client:null, brokerIdx:-1, brokerName:"",
+  state:"idle",     // idle | connecting | online | reconnecting | searching
   myReady:false, oppReady:false, winsHost:0, winsGuest:0,
   rtt:null, token:0, phase:"room", intentionalClose:false,
-  lastJumpSeq:0, lastUseSeq:0, welcomed:false
+  lastJumpSeq:0, lastUseSeq:0, welcomed:false,
+  lastPeerMsgAt:0, raceId:0,
+  startRepeatTimer:null, resultRepeatTimer:null,
+  searchFound:false, joinFull:false, fullReplyAt:0,
+  lastLobbyAt:0, lastHbAt:0, lastPingAt:0
 };
-var lastInputSentAt=0;
+var lastInputSentAt=0, inputTrailTimer=null;
 
-var peerJsPromise=null;
-function loadPeerJs(){
-  if(window.Peer) return Promise.resolve(window.Peer);
-  if(peerJsPromise) return peerJsPromise;
-  var urls=[
-    "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js",
-    "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js",
-    "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"
-  ];
-  // Load from several CDNs in parallel; whichever answers first wins.
-  // (One CDN may be slow or blocked on some networks, e.g. campus Wi-Fi.)
-  peerJsPromise=new Promise(function(resolve,reject){
-    var settled=false, failures=0;
-    var timer=setTimeout(function(){
-      if(settled) return; settled=true; peerJsPromise=null;
-      reject(new Error("peerjs-load-timeout"));
-    },12000);
-    urls.forEach(function(url){
-      var script=document.createElement("script");
-      script.onload=function(){
-        if(settled) return;
-        if(window.Peer){ settled=true; clearTimeout(timer); resolve(window.Peer); }
-        else if(++failures>=urls.length){
-          settled=true; clearTimeout(timer); peerJsPromise=null;
-          reject(new Error("peerjs-load-failed"));
-        }
-      };
-      script.onerror=function(){
-        if(settled) return;
-        if(++failures>=urls.length){
-          settled=true; clearTimeout(timer); peerJsPromise=null;
-          reject(new Error("peerjs-load-failed"));
-        }
-      };
-      script.src=url;
-      document.head.appendChild(script);
-    });
-  });
-  return peerJsPromise;
+function randomId(prefix){
+  var s="";
+  for(var i=0;i<10;i++) s+=CODE_ALPHABET[Math.floor(Math.random()*CODE_ALPHABET.length)];
+  return prefix+s.toLowerCase();
 }
 function makeRoomCode(){
   var out="";
@@ -1754,47 +1751,431 @@ function copyText(text,okMsg,statusId){
     navigator.clipboard.writeText(text).then(done).catch(fallback);
   } else fallback();
 }
-function friendlyError(err,context){
-  var type=err&&err.type?err.type:"";
-  if(type==="peer-unavailable")
-    return "找不到这个房间：房间号可能输错了，或者创建房间的朋友已经关掉页面了。确认一下再试。";
-  if(type==="network"||type==="server-error"||type==="socket-error"||type==="socket-closed")
-    return "联机服务连不上，可能是网络拦住了。换个网络（比如手机流量）刷新页面再试。";
-  if(type==="browser-incompatible")
-    return "这个浏览器不支持联机，换个浏览器（比如 Safari / Chrome 最新版）再试。";
-  if(type==="unavailable-id")
-    return "房间号撞上了，正在换一个…";
-  if(context==="join")
-    return "加入失败：确认房间号正确、朋友还停留在房间页面，然后重试。校园网有时会拦联机，可以换手机流量试试。";
-  return "联机出了点问题，刷新页面重试一下；还是不行就换个网络。";
+
+// ---- minimal MQTT 3.1.1 client over WebSocket (no CDN dependency) ----
+var textEncoder=new TextEncoder(), textDecoder=new TextDecoder();
+function mqttVarint(n){
+  var out=[];
+  do{ var b=n%128; n=Math.floor(n/128); if(n>0) b|=0x80; out.push(b); }while(n>0);
+  return out;
 }
+function mqttStr(s){
+  var b=textEncoder.encode(s), out=[b.length>>8,b.length&255];
+  for(var i=0;i<b.length;i++) out.push(b[i]);
+  return out;
+}
+function mqttPacket(type,body){
+  var head=[type].concat(mqttVarint(body.length));
+  var out=new Uint8Array(head.length+body.length);
+  out.set(head,0); out.set(body,head.length);
+  return out;
+}
+function mqttClient(url,onMessage,onDrop){
+  var ws=null, buf=new Uint8Array(0), pid=1;
+  var connected=false, established=false, closed=false, dropFired=false;
+  var subWaiters={}, lastSentAt=0;
+  function sendRaw(bytes){
+    if(ws && ws.readyState===1){
+      try{ ws.send(bytes); lastSentAt=performance.now(); }catch(e){}
+    }
+  }
+  function fireDrop(){
+    if(dropFired || closed || !established) return;
+    dropFired=true; connected=false;
+    onDrop();
+  }
+  function parseOne(){
+    var b=buf;
+    if(b.length<2) return null;
+    var mult=1,len=0,i=1;
+    for(;;){
+      if(i>=b.length) return null;
+      var byte=b[i++]; len+=(byte&127)*mult; mult*=128;
+      if(!(byte&128)) break;
+      if(i>5) return null;
+    }
+    if(b.length<i+len) return null;
+    var pkt={ type:b[0]>>4, flags:b[0]&15, body:b.slice(i,i+len) };
+    buf=b.slice(i+len);
+    return pkt;
+  }
+  var api={
+    connect:function(timeoutMs){
+      return new Promise(function(resolve,reject){
+        var settled=false;
+        var timer=setTimeout(function(){
+          if(settled) return; settled=true;
+          try{ if(ws) ws.close(); }catch(e){}
+          reject(new Error("连接超时"));
+        },timeoutMs);
+        function fail(msg){
+          if(settled) return; settled=true; clearTimeout(timer);
+          reject(new Error(msg));
+        }
+        try{ ws=new WebSocket(url,["mqtt"]); }
+        catch(e){ fail("浏览器不支持 WebSocket"); return; }
+        ws.binaryType="arraybuffer";
+        ws.onopen=function(){
+          var body=mqttStr("MQTT").concat([4,0x02,0,30],mqttStr(randomId("xxz-")));
+          sendRaw(mqttPacket(0x10,body)); // CONNECT, clean session, keepalive 30s
+        };
+        ws.onerror=function(){
+          if(!established) fail("连不上");
+          else fireDrop();
+        };
+        ws.onclose=function(){
+          if(!established) fail("连接被断开");
+          else fireDrop();
+        };
+        ws.onmessage=function(ev){
+          var data=new Uint8Array(ev.data);
+          var merged=new Uint8Array(buf.length+data.length);
+          merged.set(buf); merged.set(data,buf.length);
+          buf=merged;
+          for(;;){
+            var pkt=parseOne();
+            if(!pkt) break;
+            if(pkt.type===2){ // CONNACK
+              var rc=pkt.body.length>1?pkt.body[1]:-1;
+              if(rc!==0){ fail("中继拒绝连接（代码 "+rc+"）"); }
+              else if(!settled){
+                settled=true; clearTimeout(timer);
+                connected=true; established=true;
+                resolve();
+              }
+            } else if(pkt.type===9){ // SUBACK
+              var spid=(pkt.body[0]<<8)|pkt.body[1];
+              if(subWaiters[spid]){ subWaiters[spid](); delete subWaiters[spid]; }
+            } else if(pkt.type===3){ // PUBLISH
+              var tlen=(pkt.body[0]<<8)|pkt.body[1];
+              var off=2+tlen;
+              var qos=(pkt.flags>>1)&3;
+              if(qos>0){
+                var ppid=(pkt.body[off]<<8)|pkt.body[off+1];
+                off+=2;
+                if(qos===1) sendRaw(new Uint8Array([0x40,2,ppid>>8,ppid&255]));
+              }
+              var text=textDecoder.decode(pkt.body.slice(off));
+              var obj=null;
+              try{ obj=JSON.parse(text); }catch(e){}
+              if(obj) onMessage(obj);
+            }
+            // PINGRESP (13) and anything else: ignore
+          }
+        };
+      });
+    },
+    subscribe:function(topic,timeoutMs){
+      return new Promise(function(resolve,reject){
+        if(!connected){ reject(new Error("还没连上中继")); return; }
+        var id=pid++; if(pid>60000) pid=1;
+        var timer=setTimeout(function(){
+          delete subWaiters[id];
+          reject(new Error("订阅房间频道超时"));
+        },timeoutMs);
+        subWaiters[id]=function(){ clearTimeout(timer); resolve(); };
+        sendRaw(mqttPacket(0x82,[id>>8,id&255].concat(mqttStr(topic),[0])));
+      });
+    },
+    publish:function(topic,text){
+      if(!connected) return false;
+      var body=mqttStr(topic);
+      var payload=textEncoder.encode(text);
+      var full=new Uint8Array(body.length+payload.length);
+      full.set(body,0); full.set(payload,body.length);
+      sendRaw(mqttPacket(0x30,full)); // PUBLISH QoS 0
+      return true;
+    },
+    maybePing:function(){
+      if(connected && performance.now()-lastSentAt>20000){
+        sendRaw(new Uint8Array([0xc0,0])); // PINGREQ
+      }
+    },
+    close:function(){
+      closed=true; connected=false;
+      try{ sendRaw(new Uint8Array([0xe0,0])); }catch(e){} // DISCONNECT
+      try{ if(ws) ws.close(); }catch(e){}
+    },
+    isConnected:function(){ return connected; }
+  };
+  return api;
+}
+
+function topicFor(dir){ return "xxz-pig-race/v1/"+net.code+"/"+dir; }
+function pubTopic(){ return topicFor(net.role==="host"?"h2g":"g2h"); }
+function subTopic(){ return topicFor(net.role==="host"?"g2h":"h2g"); }
 function sendNet(msg){
-  if(net.conn && net.conn.open){
-    try{ net.conn.send(msg); }catch(e){}
+  if(!net.client || !net.client.isConnected()) return;
+  msg.from=net.myId;
+  try{ net.client.publish(pubTopic(),JSON.stringify(msg)); }catch(e){}
+}
+/* Guest input: coalesce to at most ~8 publishes/sec (broker rate limit).
+   jumpSeq/useSeq counters ride along, so no press is ever lost. */
+function sendInputSoon(){
+  if(net.role!=="guest" || !net.client || !net.client.isConnected()) return;
+  var now=performance.now();
+  var wait=125-(now-lastInputSentAt);
+  if(wait<=0){
+    lastInputSentAt=now;
+    sendNet({ t:"input", left:input.left, right:input.right, jumpHeld:input.jumpHeld,
+              jumpSeq:input.jumpSeq, useSeq:input.useSeq });
+  } else if(!inputTrailTimer){
+    inputTrailTimer=setTimeout(function(){
+      inputTrailTimer=null;
+      sendInputSoon();
+    },wait+5);
   }
 }
-function sendInputSoon(){
-  if(net.role!=="guest" || !net.conn || !net.conn.open) return;
-  lastInputSentAt=performance.now();
-  sendNet({ t:"input", left:input.left, right:input.right, jumpHeld:input.jumpHeld,
-            jumpSeq:input.jumpSeq, useSeq:input.useSeq });
+function clearRepeatTimers(){
+  if(net.startRepeatTimer){ clearInterval(net.startRepeatTimer); net.startRepeatTimer=null; }
+  if(net.resultRepeatTimer){ clearInterval(net.resultRepeatTimer); net.resultRepeatTimer=null; }
 }
-function destroyNet(){
+function destroyNet(delayCloseMs){
   net.token++;
   net.intentionalClose=true;
-  try{ if(net.conn) net.conn.close(); }catch(e){}
-  try{ if(net.peer) net.peer.destroy(); }catch(e){}
-  net.role=null; net.peer=null; net.conn=null; net.code=""; net.oppName="";
+  clearRepeatTimers();
+  if(inputTrailTimer){ clearTimeout(inputTrailTimer); inputTrailTimer=null; }
+  var c=net.client; net.client=null;
+  if(c){
+    if(delayCloseMs) setTimeout(function(){ c.close(); },delayCloseMs);
+    else c.close();
+  }
+  net.role=null; net.code=""; net.oppName=""; net.myId=""; net.peerId="";
+  net.brokerIdx=-1; net.brokerName=""; net.state="idle";
   net.myReady=false; net.oppReady=false; net.rtt=null; net.phase="room";
-  net.welcomed=false;
+  net.welcomed=false; net.searchFound=false; net.joinFull=false;
   setTimeout(function(){ net.intentionalClose=false; },300);
 }
 function resetNetForNewAttempt(role){
   destroyNet();
   net.role=role;
   net.winsHost=0; net.winsGuest=0;
+  net.raceId=Math.floor(Math.random()*100000);
   net.intentionalClose=false;
   return net.token;
+}
+function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
+function brokerOrderFrom(idx){
+  var order=[];
+  if(idx>=0) order.push(idx);
+  for(var i=0;i<BROKERS.length;i++) if(i!==idx) order.push(i);
+  return order;
+}
+/* Connect to one broker and subscribe to this role's room topic. */
+function connectBroker(idx,token){
+  var broker=BROKERS[idx];
+  var client=mqttClient(broker.url,handleNetMessage,function(){
+    if(token!==net.token || net.intentionalClose) return;
+    if(net.client===client) net.client=null;
+    if(net.state==="online"){
+      if(net.role==="host") hostReconnect();
+      else if(net.role==="guest") guestSearch();
+    }
+    // connecting/searching/reconnecting loops notice net.client===null themselves
+  });
+  return client.connect(5500).then(function(){
+    return client.subscribe(subTopic(),3000);
+  }).then(function(){
+    if(token!==net.token){ client.close(); throw new Error("已取消"); }
+    net.client=client; net.brokerIdx=idx; net.brokerName=broker.name;
+    return client;
+  }).catch(function(err){
+    try{ client.close(); }catch(e){}
+    throw err;
+  });
+}
+function dropCurrentClient(){
+  var c=net.client; net.client=null;
+  if(c) c.close();
+}
+function setAttemptButtons(disabled){
+  $("btn-create").disabled=disabled;
+  $("btn-join").disabled=disabled;
+}
+
+async function createRoom(){
+  ensureAudio();
+  setAttemptButtons(true);
+  var token=resetNetForNewAttempt("host");
+  net.myId=randomId("h");
+  net.code=makeRoomCode();
+  net.state="connecting";
+  var results=[];
+  for(var i=0;i<BROKERS.length;i++){
+    if(token!==net.token) return;
+    setStatus("home-status","正在创建房间：连接中继服务器（"+(i+1)+"/"+BROKERS.length+"）"+BROKERS[i].name+"…","");
+    try{
+      await connectBroker(i,token);
+    }catch(err){
+      if(token!==net.token) return;
+      results.push(BROKERS[i].name+"："+err.message);
+      continue;
+    }
+    if(token!==net.token) return;
+    net.state="online";
+    setAttemptButtons(false);
+    setStatus("home-status","","");
+    setStatus("room-status","房间创建好啦！（中继："+net.brokerName+"）把邀请链接或房间号发给朋友，等 TA 加入。","ok");
+    showScreen("room");
+    updateRoomUi();
+    return;
+  }
+  if(token!==net.token) return;
+  destroyNet();
+  setAttemptButtons(false);
+  setStatus("home-status",
+    "创建房间失败：所有中继服务器都连不上。\n· "+results.join("\n· ")+
+    "\n换个网络（比如手机流量）再试；单人练习不受影响，还能玩。","err");
+}
+
+async function joinRoom(codeRaw){
+  ensureAudio();
+  var code=String(codeRaw||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+  if(code.length!==6){
+    setStatus("home-status","房间号是 6 位的，检查一下有没有输漏。","err");
+    return;
+  }
+  setAttemptButtons(true);
+  var token=resetNetForNewAttempt("guest");
+  net.myId=randomId("g");
+  net.code=code;
+  net.state="connecting";
+  var results=[];
+  for(var i=0;i<BROKERS.length;i++){
+    if(token!==net.token) return;
+    setStatus("home-status","正在加入房间 "+code+"：连接中继服务器（"+(i+1)+"/"+BROKERS.length+"）"+BROKERS[i].name+"…","");
+    try{
+      await connectBroker(i,token);
+    }catch(err){
+      if(token!==net.token) return;
+      results.push(BROKERS[i].name+"：连不上（"+err.message+"）");
+      continue;
+    }
+    if(token!==net.token) return;
+    setStatus("home-status","中继连上了（"+BROKERS[i].name+"），正在找房主…","");
+    var found=await waitForHost(token,4600);
+    if(token!==net.token) return;
+    if(found==="full"){
+      destroyNet();
+      setAttemptButtons(false);
+      setStatus("home-status","这个房间已经有两个人啦。让朋友重新创建一个房间，或者你创建房间邀请 TA。","err");
+      return;
+    }
+    if(found==="ok"){
+      net.state="online";
+      setAttemptButtons(false);
+      updateRoomUi();
+      return;
+    }
+    results.push(BROKERS[i].name+"：连上了，但没找到房主");
+    dropCurrentClient();
+  }
+  if(token!==net.token) return;
+  destroyNet();
+  setAttemptButtons(false);
+  setStatus("home-status",
+    "加入失败：没连上房主。\n· "+results.join("\n· ")+
+    "\n确认房间号没错、朋友还停留在房间页面。可以换个人创建房间再试，或者换手机流量。","err");
+}
+/* After connecting to a broker as guest: say hello (repeatedly) and wait
+   for the host to answer. Returns "ok" | "full" | "timeout". */
+async function waitForHost(token,waitMs){
+  var deadline=performance.now()+waitMs;
+  var lastHello=0;
+  while(performance.now()<deadline){
+    if(token!==net.token) return "timeout";
+    if(net.welcomed || net.searchFound) return "ok";
+    if(net.joinFull) return "full";
+    if(!net.client) return "timeout"; // broker dropped mid-wait
+    var now=performance.now();
+    if(now-lastHello>1200){
+      lastHello=now;
+      sendNet({ t:"hello", name:myName() });
+    }
+    await sleep(200);
+  }
+  return (net.welcomed||net.searchFound)?"ok":"timeout";
+}
+
+/* Host lost its broker: keep the room, cycle brokers until back online.
+   The guest's own search will find the host on whichever broker it lands. */
+async function hostReconnect(){
+  if(net.state==="reconnecting") return;
+  net.state="reconnecting";
+  var token=net.token;
+  if(screen==="race") showToast("中继断了，正在重连…");
+  else setStatus("room-status","中继连接断了，正在自动重连，房间号不变…","");
+  updateRoomUi();
+  while(token===net.token && net.state==="reconnecting"){
+    var order=brokerOrderFrom(net.brokerIdx);
+    for(var k=0;k<order.length;k++){
+      if(token!==net.token || net.state!=="reconnecting") return;
+      try{
+        await connectBroker(order[k],token);
+      }catch(err){
+        if(token!==net.token) return;
+        if(screen==="room")
+          setStatus("room-status","正在重连中继…（"+BROKERS[order[k]].name+" 没连上，换下一个）","");
+        await sleep(800);
+        continue;
+      }
+      if(token!==net.token) return;
+      net.state="online";
+      net.lastPeerMsgAt=performance.now(); // grace period for the guest to re-sync
+      broadcastLobby();
+      if(screen==="race") showToast("中继重新连上啦（"+net.brokerName+"）");
+      else setStatus("room-status","中继重新连上啦（"+net.brokerName+"），房间号不变。","ok");
+      updateRoomUi();
+      return;
+    }
+  }
+}
+/* Guest lost the host (broker drop or host silence): cycle brokers,
+   saying hello on each, until the host answers again or we give up. */
+async function guestSearch(){
+  if(net.state==="searching") return;
+  net.state="searching";
+  net.searchFound=false;
+  var token=net.token;
+  var deadline=performance.now()+75000;
+  if(screen==="room")
+    setStatus("room-status","和房主的连接断了，正在自动重新找房主…（等不及可以点离开房间）","");
+  updateRoomUi();
+  while(token===net.token && net.state==="searching" && performance.now()<deadline){
+    var order=brokerOrderFrom(net.brokerIdx);
+    for(var k=0;k<order.length;k++){
+      if(token!==net.token || net.state!=="searching") return;
+      if(performance.now()>=deadline) break;
+      dropCurrentClient();
+      try{
+        await connectBroker(order[k],token);
+      }catch(err){
+        if(token!==net.token) return;
+        await sleep(600);
+        continue;
+      }
+      if(token!==net.token) return;
+      updateRoomUi();
+      var found=await waitForHost(token,4600);
+      if(token!==net.token) return;
+      if(found==="ok"){
+        net.state="online";
+        net.searchFound=false;
+        net.lastPeerMsgAt=performance.now();
+        if(screen==="race") showToast("重新连上房主啦！");
+        else setStatus("room-status","重新连上房主啦！（中继："+net.brokerName+"）","ok");
+        updateRoomUi();
+        return;
+      }
+      if(found==="full"){
+        // Someone else took the slot while we were gone.
+        onHostLeft("full");
+        return;
+      }
+    }
+    await sleep(1000);
+  }
+  if(token===net.token && net.state==="searching") onHostLeft("timeout");
 }
 
 function updateRoomUi(){
@@ -1803,7 +2184,7 @@ function updateRoomUi(){
   var hostIsMe=net.role==="host";
   var hostName=hostIsMe?myName():(net.oppName||"房主");
   var guestName=hostIsMe?(net.oppName||"") : myName();
-  var guestHere=hostIsMe?!!(net.conn&&net.conn.open&&net.oppName):net.welcomed;
+  var guestHere=hostIsMe?!!net.peerId:net.welcomed;
   $("host-name").textContent=hostName+(hostIsMe?"（你）":"");
   $("guest-name").textContent=guestHere?guestName+(hostIsMe?"":"（你）"):"等朋友进来";
   var hostReady=hostIsMe?net.myReady:net.oppReady;
@@ -1824,30 +2205,67 @@ function updateRoomUi(){
     readyBtn.disabled=false;
     readyBtn.textContent=net.myReady?"已准备 ✓（点一下取消）":"我准备好了！";
   }
-  $("ping-line").textContent=net.rtt!==null
-    ?"和对方的连接延迟约 "+Math.round(net.rtt)+" 毫秒"+(net.rtt>180?"，有点高，可能会卡":"，很顺畅")
-    :"";
+  var parts=[];
+  if(net.brokerName) parts.push("中继："+net.brokerName);
+  if(net.state==="reconnecting"||net.state==="searching")
+    parts.push("连接断了，正在自动重连…");
+  else{
+    if(guestHere) parts.push(hostIsMe?"朋友在线":"房主在线");
+    if(net.rtt!==null)
+      parts.push("延迟约 "+Math.round(net.rtt)+" 毫秒"+(net.rtt>260?"，有点高，可能会卡":""));
+  }
+  $("ping-line").textContent=parts.join(" · ");
   updateResultReadyNote();
 }
 function broadcastLobby(){
   if(net.role!=="host") return;
-  sendNet({ t:"lobby", phase:net.phase, hostName:myName(), guestName:net.oppName,
-            hostReady:net.myReady, guestReady:net.oppReady,
+  net.lastLobbyAt=performance.now();
+  sendNet({ t:"lobby", to:net.peerId, phase:net.phase, hostName:myName(),
+            guestName:net.oppName, hostReady:net.myReady, guestReady:net.oppReady,
             winsHost:net.winsHost, winsGuest:net.winsGuest });
   updateRoomUi();
 }
+function sendStartWithRepeat(msg){
+  clearRepeatTimers();
+  var sentAt=performance.now(), baseDelay=msg.startInMs, sends=0;
+  function sendOnce(){
+    msg.startInMs=Math.round(baseDelay-(performance.now()-sentAt));
+    sendNet(msg);
+    sends++;
+    if(sends>=5 && net.startRepeatTimer){
+      clearInterval(net.startRepeatTimer); net.startRepeatTimer=null;
+    }
+  }
+  sendOnce();
+  net.startRepeatTimer=setInterval(sendOnce,700);
+}
+function sendResultWithRepeat(msg){
+  if(net.resultRepeatTimer) clearInterval(net.resultRepeatTimer);
+  var sends=0;
+  function sendOnce(){
+    sendNet(msg);
+    sends++;
+    if(sends>=3 && net.resultRepeatTimer){
+      clearInterval(net.resultRepeatTimer); net.resultRepeatTimer=null;
+    }
+  }
+  sendOnce();
+  net.resultRepeatTimer=setInterval(sendOnce,700);
+}
 function maybeStartHostRace(){
-  if(net.role!=="host" || !net.conn || !net.conn.open) return;
+  if(net.role!=="host" || !net.peerId || net.state!=="online") return;
   if(!net.myReady || !net.oppReady) return;
   if(race && !race.done && screen==="race") return;
   net.phase="race";
+  net.raceId++;
   var seed=Math.floor(Math.random()*2000000000)+1;
   var startDelay=3500;
-  sendNet({ t:"start", seed:seed, startInMs:startDelay,
+  sendStartWithRepeat({ t:"start", raceId:net.raceId, seed:seed, startInMs:startDelay,
             hostName:myName(), guestName:net.oppName,
             winsHost:net.winsHost, winsGuest:net.winsGuest });
   net.myReady=false; net.oppReady=false;
   initRace("host",seed,1,net.oppName||"朋友",startDelay);
+  race.raceId=net.raceId;
 }
 function toggleReady(){
   ensureAudio();
@@ -1862,53 +2280,90 @@ function toggleReady(){
 }
 
 function onGuestLeft(){
-  net.conn=null; net.oppName=""; net.oppReady=false; net.myReady=false; net.rtt=null;
+  net.peerId=""; net.oppName=""; net.oppReady=false; net.myReady=false; net.rtt=null;
+  clearRepeatTimers();
   if(screen==="race" && race && !race.done){
-    race.done=true;
+    race.done=true; race.doneAt=performance.now();
     $("disconnect-title").textContent="朋友断线了";
     $("disconnect-detail").textContent="对方的连接断开了，这一局没法继续。可以回房间等 TA 用同一个房间号重新加入，或者先和电脑猪练一局。";
+    $("btn-disconnect-room").style.display="";
     $("disconnect-overlay").classList.add("show");
   } else if(screen==="race" && race && race.done){
+    net.phase="room"; race=null; showScreen("room");
     setStatus("room-status","朋友离开了，可以等新朋友用同一个房间号加入。","");
-    net.phase="room"; race=null; showScreen("room"); updateRoomUi();
+    updateRoomUi();
   } else {
     setStatus("room-status","朋友离开了，可以等新朋友用同一个房间号加入。","");
     updateRoomUi();
   }
 }
-function onHostLeft(){
+function onHostLeft(reason){
   var wasRacing=screen==="race"&&race&&!race.done;
   var wasInRoom=screen==="room"||(screen==="race"&&race&&race.done);
   destroyNet();
   if(wasRacing){
-    race.done=true;
+    race.done=true; race.doneAt=performance.now();
     $("disconnect-title").textContent="房主断线了";
-    $("disconnect-detail").textContent="和房主的连接断开了，这一局没法继续。回主页重新加入或创建房间，或者先和电脑猪练一局。";
+    $("disconnect-detail").textContent=reason==="full"
+      ?"你掉线的时候房间里进了别人，这一局没法继续。回主页重新加入或创建房间，或者先和电脑猪练一局。"
+      :"和房主的连接断开了，自动重连也没找回来，这一局没法继续。回主页重新加入或创建房间，或者先和电脑猪练一局。";
+    $("btn-disconnect-room").style.display="none";
     $("disconnect-overlay").classList.add("show");
   } else {
     race=null;
     showScreen("home");
-    if(wasInRoom) setStatus("home-status","房主已经离开房间了。让朋友重新创建房间，再把新房间号发给你。","err");
+    if(wasInRoom)
+      setStatus("home-status",reason==="full"
+        ?"你掉线的时候房间里进了别人。让朋友重新创建房间，再把新房间号发给你。"
+        :"房主已经离开房间了。让朋友重新创建房间，再把新房间号发给你。","err");
   }
 }
 
 function handleNetMessage(msg){
-  if(!msg || typeof msg.t!=="string") return;
+  if(!msg || typeof msg.t!=="string" || typeof msg.from!=="string") return;
+  var now=performance.now();
   if(net.role==="host"){
     if(msg.t==="hello"){
-      net.oppName=String(msg.name||"朋友").slice(0,8);
-      net.oppReady=false;
-      sendNet({ t:"welcome", code:net.code, hostName:myName(), guestName:net.oppName,
-                winsHost:net.winsHost, winsGuest:net.winsGuest });
-      broadcastLobby();
-      setStatus("room-status","🎉 "+net.oppName+" 加入啦！两个人点「我准备好了」就开跑。","ok");
-      sfx.item();
-    } else if(msg.t==="ready"){
+      if(!net.peerId || net.peerId===msg.from){
+        var isNew=net.peerId!==msg.from;
+        net.peerId=msg.from;
+        net.oppName=String(msg.name||"朋友").slice(0,8);
+        net.lastPeerMsgAt=now;
+        if(isNew){ net.oppReady=false; net.lastJumpSeq=0; net.lastUseSeq=0; }
+        sendNet({ t:"welcome", to:msg.from, code:net.code, hostName:myName(),
+                  guestName:net.oppName, winsHost:net.winsHost, winsGuest:net.winsGuest });
+        broadcastLobby();
+        if(race && !race.done && screen==="race"){
+          // Guest (re)joined mid-race: resend the start so it can sync in.
+          sendStartWithRepeat({ t:"start", raceId:net.raceId, seed:race.level.seed,
+            startInMs:-Math.round(race.simMs), hostName:myName(),
+            guestName:net.oppName, winsHost:net.winsHost, winsGuest:net.winsGuest });
+          showToast(net.oppName+" 重新连上啦！");
+        } else if(race && race.done && screen==="race"){
+          net.phase="room"; race=null; showScreen("room");
+          setStatus("room-status","🎉 "+net.oppName+" 加入啦！两个人点「我准备好了」就开跑。","ok");
+          updateRoomUi();
+          sfx.item();
+        } else if(isNew){
+          setStatus("room-status","🎉 "+net.oppName+" 加入啦！两个人点「我准备好了」就开跑。","ok");
+          sfx.item();
+        }
+        updateRoomUi();
+      } else if(now-net.fullReplyAt>2000){
+        net.fullReplyAt=now;
+        sendNet({ t:"full", to:msg.from });
+      }
+      return;
+    }
+    if(msg.from!==net.peerId) return;
+    net.lastPeerMsgAt=now;
+    if(msg.t==="ready" || msg.t==="hb"){
+      var changed=net.oppReady!==!!msg.ready;
       net.oppReady=!!msg.ready;
-      broadcastLobby();
-      maybeStartHostRace();
+      if(changed){ broadcastLobby(); maybeStartHostRace(); }
+      else if(screen==="room") updateRoomUi();
     } else if(msg.t==="input"){
-      lastGuestInputAt=performance.now();
+      lastGuestInputAt=now;
       guestInputState.left=!!msg.left;
       guestInputState.right=!!msg.right;
       guestInputState.jumpHeld=!!msg.jumpHeld;
@@ -1922,27 +2377,55 @@ function handleNetMessage(msg){
         if(du>0&&du<10) guestInputState.useQueued+=du;
         net.lastUseSeq=msg.useSeq;
       }
+    } else if(msg.t==="started"){
+      if(msg.raceId===net.raceId && net.startRepeatTimer){
+        clearInterval(net.startRepeatTimer); net.startRepeatTimer=null;
+      }
     } else if(msg.t==="ping"){
       sendNet({ t:"pong", ts:msg.ts });
     } else if(msg.t==="pong"){
-      if(typeof msg.ts==="number") net.rtt=performance.now()-msg.ts;
+      if(typeof msg.ts==="number") net.rtt=now-msg.ts;
       if(screen==="room") updateRoomUi();
     } else if(msg.t==="toLobby"){
       backToRoomBoth();
     } else if(msg.t==="leave"){
-      try{ net.conn.close(); }catch(e){}
+      onGuestLeft();
     }
   } else if(net.role==="guest"){
     if(msg.t==="welcome"){
+      if(msg.to!==net.myId) return;
+      var firstWelcome=!net.welcomed;
+      net.peerId=msg.from;
       net.welcomed=true;
+      net.searchFound=true;
+      net.lastPeerMsgAt=now;
       net.oppName=String(msg.hostName||"房主").slice(0,8);
       net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
-      setStatus("home-status","","");
-      setStatus("room-status","🎉 已加入 "+net.oppName+" 的房间！两个人点「我准备好了」就开跑。","ok");
-      showScreen("room");
+      if(!(screen==="race"&&race&&!race.done)){
+        setStatus("home-status","","");
+        setStatus("room-status","🎉 已加入 "+net.oppName+" 的房间！（中继："+net.brokerName+"）两个人点「我准备好了」就开跑。","ok");
+        showScreen("room");
+      }
       updateRoomUi();
-      sfx.item();
-    } else if(msg.t==="lobby"){
+      if(firstWelcome) sfx.item();
+      return;
+    }
+    if(msg.t==="full"){
+      if(msg.to===net.myId && !net.welcomed) net.joinFull=true;
+      return;
+    }
+    if(net.peerId && msg.from!==net.peerId) return;
+    if(!net.welcomed){
+      // Welcome may have been lost; a lobby addressed to me also proves I'm in.
+      if(msg.t==="lobby" && msg.to===net.myId){
+        net.peerId=msg.from; net.welcomed=true; net.searchFound=true;
+        setStatus("home-status","","");
+        showScreen("room");
+      } else return;
+    }
+    net.lastPeerMsgAt=now;
+    net.searchFound=true;
+    if(msg.t==="lobby"){
       net.oppName=String(msg.hostName||net.oppName||"房主").slice(0,8);
       net.oppReady=!!msg.hostReady;
       net.myReady=!!msg.guestReady;
@@ -1955,11 +2438,17 @@ function handleNetMessage(msg){
     } else if(msg.t==="start"){
       net.oppName=String(msg.hostName||"房主").slice(0,8);
       net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
+      sendNet({ t:"started", raceId:msg.raceId });
+      if(msg.raceId===net.raceId && race && !race.done && screen==="race"){
+        return; // duplicate / resume for the race already on screen
+      }
+      net.raceId=msg.raceId;
       net.myReady=false; net.oppReady=false; net.phase="race";
       var delay=msg.startInMs||3500;
-      if(net.rtt!==null) delay=Math.max(1200,delay-net.rtt/2);
+      if(delay>0 && net.rtt!==null) delay=Math.max(1200,delay-net.rtt/2);
       input.jumpSeq=0; input.useSeq=0;
       initRace("guest",msg.seed,2,net.oppName,delay);
+      race.raceId=msg.raceId;
       sendInputSoon();
     } else if(msg.t==="snap"){
       applySnapshot(msg);
@@ -1968,19 +2457,16 @@ function handleNetMessage(msg){
     } else if(msg.t==="ping"){
       sendNet({ t:"pong", ts:msg.ts });
     } else if(msg.t==="pong"){
-      if(typeof msg.ts==="number") net.rtt=performance.now()-msg.ts;
+      if(typeof msg.ts==="number") net.rtt=now-msg.ts;
       if(screen==="room") updateRoomUi();
-    } else if(msg.t==="full"){
-      destroyNet();
-      showScreen("home");
-      setStatus("home-status","这个房间已经有两个人啦。让朋友重新创建一个房间，或者你创建房间邀请 TA。","err");
     } else if(msg.t==="bye"){
-      onHostLeft();
+      onHostLeft("bye");
     }
   }
 }
 function applySnapshot(msg){
   if(!race || race.mode!=="guest") return;
+  if(msg.raceId!==undefined && race.raceId!==undefined && msg.raceId!==race.raceId) return;
   var now=performance.now();
   race.authRaceMs=msg.raceMs; race.authAt=now;
   race.paused=!!msg.paused;
@@ -1996,7 +2482,10 @@ function applySnapshot(msg){
     if(Math.abs(dx)>160||Math.abs(dy)>160){
       race.me.x=auth.x; race.me.y=auth.y; race.me.vx=auth.vx; race.me.vy=auth.vy;
     } else {
-      race.me.x+=dx*0.35; race.me.y+=dy*0.35;
+      // Gentle, capped correction: snapshots arrive ~8x/sec through the
+      // relay, and an uncapped pull would make my own pig jitter.
+      race.me.x+=clamp(dx*0.4,-16,16);
+      race.me.y+=clamp(dy*0.4,-20,20);
     }
     race.me.berries=auth.b||0;
     race.me.heldItem=auth.held||null;
@@ -2018,8 +2507,9 @@ function applySnapshot(msg){
   });
 }
 function applyResult(msg){
-  if(!race || race.mode!=="guest") return;
-  race.done=true;
+  if(!race || race.mode!=="guest" || race.done) return;
+  if(msg.raceId!==undefined && race.raceId!==undefined && msg.raceId!==race.raceId) return;
+  race.done=true; race.doneAt=performance.now();
   net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
   net.myReady=false; net.oppReady=false;
   var iWon=msg.winner==="guest";
@@ -2030,11 +2520,22 @@ function backToRoomBoth(){
   if(net.role==="host"){
     net.phase="room"; net.myReady=false; net.oppReady=false;
     broadcastLobby();
+    // Repeat once: a single lobby message can be dropped by broker
+    // rate limiting right after a race's snapshot stream.
+    var token=net.token;
+    setTimeout(function(){
+      if(token===net.token && net.role==="host" && net.phase==="room") broadcastLobby();
+    },800);
     race=null;
     showScreen("room");
     updateRoomUi();
   } else if(net.role==="guest"){
     sendNet({ t:"toLobby" });
+    var token2=net.token;
+    setTimeout(function(){
+      if(token2===net.token && net.role==="guest" && screen==="room")
+        sendNet({ t:"toLobby" });
+    },800);
     net.myReady=false; net.oppReady=false;
     race=null;
     showScreen("room");
@@ -2042,167 +2543,38 @@ function backToRoomBoth(){
   }
 }
 
-function setupConn(conn){
-  conn.on("data",handleNetMessage);
-  conn.on("close",function(){
-    if(net.intentionalClose) return;
-    if(net.conn!==conn) return;
-    if(net.role==="host") onGuestLeft();
-    else if(net.role==="guest") onHostLeft();
-  });
-  conn.on("error",function(){
-    if(net.intentionalClose) return;
-    if(screen==="room") setStatus("room-status","连接有点不稳定，如果卡住就离开房间重新加入。","err");
-  });
-}
-
-function createRoom(){
-  ensureAudio();
-  var btn=$("btn-create");
-  btn.disabled=true;
-  setStatus("home-status","正在创建房间…","");
-  var token=resetNetForNewAttempt("host");
-  loadPeerJs().then(function(Peer){
-    if(token!==net.token) return;
-    var attempts=0;
-    function attempt(){
-      if(token!==net.token) return;
-      attempts++;
-      net.code=makeRoomCode();
-      var peer=new Peer(PEER_PREFIX+net.code.toLowerCase(),{ debug:0 });
-      net.peer=peer;
-      var opened=false;
-      var timer=setTimeout(function(){
-        if(opened||token!==net.token) return;
-        btn.disabled=false;
-        setStatus("home-status","创建房间超时：联机服务连不上。检查网络后重试，校园网可以换手机流量试试。","err");
-        destroyNet();
-      },15000);
-      peer.on("open",function(){
-        if(token!==net.token) return;
-        opened=true; clearTimeout(timer);
-        btn.disabled=false;
-        setStatus("home-status","","");
-        setStatus("room-status","房间创建好啦！把邀请链接或房间号发给朋友，等 TA 加入。","ok");
-        showScreen("room");
-        updateRoomUi();
-      });
-      peer.on("connection",function(conn){
-        if(net.conn && net.conn.open){
-          conn.on("open",function(){
-            try{ conn.send({ t:"full" }); }catch(e){}
-            setTimeout(function(){ try{ conn.close(); }catch(e){} },400);
-          });
-          return;
-        }
-        net.conn=conn;
-        net.lastJumpSeq=0; net.lastUseSeq=0;
-        setupConn(conn);
-        conn.on("open",function(){ updateRoomUi(); });
-      });
-      peer.on("error",function(err){
-        if(token!==net.token) return;
-        if(err&&err.type==="unavailable-id"&&attempts<6&&!opened){
-          try{ peer.destroy(); }catch(e){}
-          attempt();
-          return;
-        }
-        if(!opened){
-          clearTimeout(timer);
-          btn.disabled=false;
-          setStatus("home-status",friendlyError(err,"create"),"err");
-          destroyNet();
-        } else if(screen==="room"){
-          setStatus("room-status",friendlyError(err,"create"),"err");
-        }
-      });
-      peer.on("disconnected",function(){
-        // Signaling dropped but an open data channel keeps working; try to
-        // reconnect signaling so new friends can still find the room.
-        try{ peer.reconnect(); }catch(e){}
-      });
-    }
-    attempt();
-  }).catch(function(){
-    if(token!==net.token) return;
-    btn.disabled=false;
-    setStatus("home-status","联机组件没加载出来，可能是网络拦住了。刷新页面重试；单人练习不受影响，还能玩。","err");
-  });
-}
-
-function joinRoom(codeRaw){
-  ensureAudio();
-  var code=String(codeRaw||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
-  if(code.length!==6){
-    setStatus("home-status","房间号是 6 位的，检查一下有没有输漏。","err");
-    return;
-  }
-  var btn=$("btn-join");
-  btn.disabled=true;
-  setStatus("home-status","正在加入房间 "+code+"…","");
-  var token=resetNetForNewAttempt("guest");
-  net.code=code;
-  loadPeerJs().then(function(Peer){
-    if(token!==net.token) return;
-    var peer=new Peer({ debug:0 });
-    net.peer=peer;
-    var settled=false;
-    var timer=setTimeout(function(){
-      if(settled||token!==net.token) return;
-      settled=true; btn.disabled=false;
-      setStatus("home-status","加入超时：没连上房主。确认朋友还停留在房间页面、房间号没错；校园网有时会拦联机，换手机流量试试。","err");
-      destroyNet();
-    },18000);
-    peer.on("open",function(){
-      if(token!==net.token) return;
-      var conn=peer.connect(PEER_PREFIX+code.toLowerCase(),{
-        reliable:true, serialization:"json",
-        metadata:{ name:myName() }
-      });
-      net.conn=conn;
-      setupConn(conn);
-      conn.on("open",function(){
-        if(token!==net.token) return;
-        sendNet({ t:"hello", name:myName() });
-        // Welcome message flips us into the room screen; guard with timer.
-        var welcomeTimer=setTimeout(function(){
-          if(net.welcomed||token!==net.token) return;
-          btn.disabled=false;
-          setStatus("home-status","连上了但房主没回应，可能是对方页面卡住了。让朋友刷新重新创建房间，再试一次。","err");
-          destroyNet();
-        },10000);
-        var check=setInterval(function(){
-          if(net.welcomed||token!==net.token){
-            clearInterval(check); clearTimeout(welcomeTimer);
-            settled=true; clearTimeout(timer); btn.disabled=false;
-          }
-        },200);
-      });
-    });
-    peer.on("error",function(err){
-      if(token!==net.token) return;
-      if(!net.welcomed){
-        settled=true; clearTimeout(timer); btn.disabled=false;
-        setStatus("home-status",friendlyError(err,"join"),"err");
-        destroyNet();
-      } else if(screen==="room"){
-        setStatus("room-status",friendlyError(err,"join"),"err");
-      }
-    });
-    peer.on("disconnected",function(){
-      try{ peer.reconnect(); }catch(e){}
-    });
-  }).catch(function(){
-    if(token!==net.token) return;
-    btn.disabled=false;
-    setStatus("home-status","联机组件没加载出来，可能是网络拦住了。刷新页面重试；单人练习不受影响，还能玩。","err");
-  });
-}
-
-// Ping loop for latency display.
+/* Watchdog + heartbeats: peer silence detection (the relay has no
+   "connection closed" event for the other player), lobby/hb keepalives,
+   latency ping outside races, MQTT keepalive. */
 setInterval(function(){
-  if(net.conn&&net.conn.open) sendNet({ t:"ping", ts:performance.now() });
-},2000);
+  if(!net.role || net.state==="idle" || net.state==="connecting") return;
+  if(net.client) net.client.maybePing();
+  var now=performance.now();
+  var racing=screen==="race"&&race&&!race.done;
+  if(net.state==="online"){
+    if(net.role==="host" && net.peerId && now-net.lastPeerMsgAt>10000){
+      onGuestLeft();
+      return;
+    }
+    if(net.role==="guest" && net.welcomed && now-net.lastPeerMsgAt>9000){
+      guestSearch();
+      return;
+    }
+    if(net.role==="host" && net.peerId && !racing && now-net.lastLobbyAt>2000){
+      broadcastLobby();
+    }
+    if(net.role==="guest" && net.welcomed && !racing && now-net.lastHbAt>2000){
+      net.lastHbAt=now;
+      sendNet({ t:"hb", ready:net.myReady });
+    }
+    var peerHere=net.role==="host"?!!net.peerId:net.welcomed;
+    if(peerHere && !racing && now-net.lastPingAt>3000){
+      net.lastPingAt=now;
+      sendNet({ t:"ping", ts:now });
+    }
+  }
+},1000);
+
 // ---------------- UI wiring ----------------
 $("btn-create").addEventListener("click",createRoom);
 $("btn-join").addEventListener("click",function(){ joinRoom($("code-input").value); });
@@ -2220,7 +2592,7 @@ $("btn-ready").addEventListener("click",toggleReady);
 $("btn-leave-room").addEventListener("click",function(){
   if(net.role==="guest") sendNet({ t:"leave" });
   if(net.role==="host") sendNet({ t:"bye" });
-  destroyNet();
+  destroyNet(250);
   race=null;
   showScreen("home");
   setStatus("home-status","已离开房间。","");
@@ -2254,24 +2626,35 @@ $("btn-result-room").addEventListener("click",function(){
 $("btn-result-home").addEventListener("click",function(){
   if(net.role==="guest") sendNet({ t:"leave" });
   if(net.role==="host") sendNet({ t:"bye" });
-  destroyNet();
+  destroyNet(250);
   race=null;
   showScreen("home");
 });
 $("btn-exit-race").addEventListener("click",function(){
   if(net.role==="guest") sendNet({ t:"leave" });
   if(net.role==="host") sendNet({ t:"bye" });
-  destroyNet();
+  destroyNet(250);
   race=null;
   showScreen("home");
 });
+$("btn-disconnect-room").addEventListener("click",function(){
+  // Host only: the room stays open on the relay, friend can rejoin
+  // with the same code / invite link.
+  ensureAudio();
+  net.phase="room"; net.myReady=false; net.oppReady=false;
+  race=null;
+  showScreen("room");
+  setStatus("room-status","房间还开着，房间号不变。把邀请链接或房间号发给朋友，TA 重新加入就能继续。","");
+  updateRoomUi();
+});
 $("btn-disconnect-solo").addEventListener("click",function(){
-  destroyNet();
+  if(net.role==="host") sendNet({ t:"bye" });
+  destroyNet(250);
   startSolo();
 });
 $("btn-disconnect-home").addEventListener("click",function(){
-  // Host may still be listening for a rejoin; leaving home closes the room.
-  destroyNet();
+  if(net.role==="host") sendNet({ t:"bye" });
+  destroyNet(250);
   race=null;
   showScreen("home");
 });
@@ -2324,7 +2707,7 @@ function frame(now){
   if(screen==="race" && race){
     stepRace(now,dt);
     // Guest input heartbeat so the host knows the stream is alive.
-    if(race.mode==="guest" && now-lastInputSentAt>100) sendInputSoon();
+    if(race.mode==="guest" && !race.done && now-lastInputSentAt>250) sendInputSoon();
   } else if(screen==="home"){
     drawHero(now);
   }
@@ -2346,7 +2729,7 @@ requestAnimationFrame(frame);
     $("code-input").value=code;
     setStatus("home-status","🎉 朋友邀请你加入房间 "+code+"，正在自动加入…（昵称可以在上面改，改完重新点加入也行）","ok");
     setTimeout(function(){
-      if(screen==="home" && !net.peer) joinRoom(code);
+      if(screen==="home" && net.state==="idle") joinRoom(code);
     },700);
   }
 })();
