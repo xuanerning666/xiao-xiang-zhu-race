@@ -213,6 +213,7 @@
           <li>联机走公共中继服务器转发，不需要两个人直连，校园网一般也能用。加入时页面会显示连的是哪个中继、卡在哪一步。</li>
           <li>如果提示「连上了中继，但没找到房主」，可能是两个人能连上的中继不一样，换个人创建房间再试。</li>
           <li>如果所有中继都连不上，换手机流量或家里 Wi-Fi 再试；先玩下面的单人练习也可以。</li>
+          <li>延迟高的时候画面会做平滑处理：自己的猪立刻响应按键，对方的位置是估算的，胜负以房主的判定为准。</li>
         </ul>
       </details>
     </div>
@@ -358,7 +359,10 @@
    小香猪双人竞速 · 联机版（单文件静态页，可直接放到 GitHub Pages）
    联机方式：公共 MQTT 中继（WebSocket）转发消息，无自有后端，不用直连。
    房主是权威端：随机地图种子、双方物理模拟、道具拾取/使用、胜负判定
-   都由房主计算并同步给客人；客人本地预测自己的猪，收到快照再校正。
+   都由房主计算并同步给客人。客人端做延迟平滑（实测延迟可达 580ms）：
+   自己的猪本地立即响应按键预测，快照纠正先和「同一时刻的历史位置」比，
+   差值再用渲染偏移慢慢补，不瞬移、不回拽；对方猪按速度外推到当前时刻
+   再逐帧平滑跟随；镜头跟着平滑后的位置走，不跳。
    ===================================================================== */
 
 // ---------------- level / physics constants ----------------
@@ -666,11 +670,11 @@ function cameraTargetFor(leaderX,viewW,worldW){
 }
 /* Camera follows the leader; rightward speed capped so a boost doesn't
    instantly throw the trailer off-screen — but dawdle and the edge eats you. */
-function advanceCamera(camX,leaderX,viewW,dt,worldW){
+function advanceCamera(camX,leaderX,viewW,dt,worldW,rate){
   var target=cameraTargetFor(leaderX,viewW,worldW);
   var diff=target-camX;
-  var maxStep=(diff>0?505:760)*dt;
-  var step=diff*Math.min(1,dt*7);
+  var maxStep=(diff>0?540:760)*dt;
+  var step=diff*Math.min(1,dt*(rate||7));
   return camX+Math.max(-maxStep,Math.min(maxStep,step));
 }
 function botInput(bot,t,level){
@@ -889,11 +893,17 @@ function drawCastle(ctx,castleX){
   });
   ctx.restore();
 }
+var skyGradientCache={}, nameWidthCache={};
 /* opts: viewW,viewH,camX,camY,t,level,pigs[],myTaken,myCheckpoint,sharedTakenItems */
 function drawScene(ctx,o){
   var viewW=o.viewW, viewH=o.viewH, camX=o.camX, camY=o.camY, t=o.t, level=o.level;
-  var sky=ctx.createLinearGradient(0,0,0,viewH);
-  sky.addColorStop(0,"#aee7ff"); sky.addColorStop(0.65,"#e3f6ff"); sky.addColorStop(1,"#fff3e2");
+  var skyKey=Math.round(viewH);
+  var sky=skyGradientCache[skyKey];
+  if(!sky){
+    sky=ctx.createLinearGradient(0,0,0,viewH);
+    sky.addColorStop(0,"#aee7ff"); sky.addColorStop(0.65,"#e3f6ff"); sky.addColorStop(1,"#fff3e2");
+    skyGradientCache[skyKey]=sky;
+  }
   ctx.fillStyle=sky; ctx.fillRect(0,0,viewW,viewH);
   ctx.fillStyle="rgba(255,217,61,0.3)";
   ctx.beginPath(); ctx.arc(viewW-84,74,48,0,Math.PI*2); ctx.fill();
@@ -976,6 +986,7 @@ function drawScene(ctx,o){
   });
 
   level.checkpoints.slice(1).forEach(function(cp){
+    if(cp<camX-60 || cp>camX+viewW+60) return;
     var passed=o.myCheckpoint>=cp;
     ctx.fillStyle="#8a5a3b"; ctx.fillRect(cp-2,GROUND_Y-62,4,62);
     ctx.fillStyle=passed?"#57b25e":"#c9c9c9";
@@ -998,20 +1009,28 @@ function drawScene(ctx,o){
     }
   });
 
-  level.hedgehogs.forEach(function(h){ drawHedgehog(ctx,hedgehogX(h,t),t); });
+  level.hedgehogs.forEach(function(h){
+    var hx=hedgehogX(h,t);
+    if(hx>camX-60 && hx<camX+viewW+60) drawHedgehog(ctx,hx,t);
+  });
 
   for(var bi=0;bi<level.berries.length;bi++){
-    if(!o.myTaken.has(bi)) drawStrawberry(ctx,level.berries[bi].x,level.berries[bi].y,t);
+    var berry=level.berries[bi];
+    if(berry.x<camX-50 || berry.x>camX+viewW+50) continue;
+    if(!o.myTaken.has(bi)) drawStrawberry(ctx,berry.x,berry.y,t);
   }
   for(var ii=0;ii<level.items.length;ii++){
-    if(!o.sharedTakenItems.has(ii)) drawItemPickup(ctx,level.items[ii],t);
+    var item=level.items[ii];
+    if(item.x<camX-60 || item.x>camX+viewW+60) continue;
+    if(!o.sharedTakenItems.has(ii)) drawItemPickup(ctx,item,t);
   }
 
   o.pigs.forEach(function(pig){
     drawPig(ctx,pig.x,pig.y,pig.facing,pig.runPhase,pig.airborne,pig.look,pig.squash,pig.alpha,pig.fx);
     if(pig.name){
       ctx.font="bold 14px ui-rounded,'PingFang SC',sans-serif";
-      var w=ctx.measureText(pig.name).width+18;
+      var w=nameWidthCache[pig.name];
+      if(w===undefined){ w=ctx.measureText(pig.name).width+18; nameWidthCache[pig.name]=w; }
       ctx.fillStyle="rgba(255,255,255,0.88)";
       roundRect(ctx,pig.x-w/2,pig.y-PIG_H-34,w,21,10); ctx.fill();
       ctx.fillStyle="#4a2c35"; ctx.textAlign="center";
@@ -1142,7 +1161,7 @@ window.addEventListener("blur",function(){
 });
 
 // ---------------- stage layout (forced landscape) ----------------
-var stage=$("stage"), canvas=$("game-canvas"), ctx=canvas.getContext("2d");
+var stage=$("stage"), canvas=$("game-canvas"), ctx=canvas.getContext("2d",{alpha:false});
 function isPortrait(){ return window.innerHeight>window.innerWidth; }
 function layoutStage(){
   var w=window.innerWidth, h=window.innerHeight;
@@ -1159,7 +1178,7 @@ function layoutStage(){
   }
   var sw=stage.clientWidth, sh=stage.clientHeight;
   if(sw>0 && sh>0){
-    var dpr=Math.min(2,window.devicePixelRatio||1);
+    var dpr=Math.min(1.5,window.devicePixelRatio||1); // 1.5 上限：弱一点的手机也跟得上帧率
     canvas.width=Math.round(sw*dpr);
     canvas.height=Math.round(sh*dpr);
   }
@@ -1212,7 +1231,7 @@ $("btn-sound").addEventListener("click",function(){
    } */
 var race=null;
 var soloWins={me:0,opp:0};
-var guestInputState={ left:false,right:false,jumpHeld:false,jumpQueued:0,useQueued:0 };
+var guestInputState={ left:false,right:false,jumpHeld:false,jumpQueued:0,useQueued:0,usePendingUntil:0 };
 var lastGuestInputAt=0;
 
 function initRace(mode,seed,mySlot,oppName,startDelayMs){
@@ -1224,11 +1243,16 @@ function initRace(mode,seed,mySlot,oppName,startDelayMs){
     counted:4, fullSlotToastAt:0,
     oppSnapPrev:null, oppSnapCur:null, oppBerries:0, oppHeld:null,
     authRaceMs:0, authAt:0, paused:false, lastSnapSentAt:0,
-    danger:false, raceMsShown:0, raceId:0, doneAt:0
+    danger:false, raceMsShown:0, raceId:0, doneAt:0,
+    // guest-side latency smoothing (see applySnapshot / updateOppRender)
+    guestClockMs:null, myHistory:[], corrOx:0, corrOy:0,
+    corrTargetX:0, corrTargetY:0, renderMeX:START_X, renderMeY:GROUND_Y,
+    oppRender:null, oppFxOverride:null, lastEchoTs:0,
+    predictedPickup:null, predictedUse:null, itemGuardUntilClock:-Infinity
   };
   input.left=false; input.right=false; input.jumpHeld=false;
   input.jumpQueued=false; input.useQueued=false;
-  guestInputState={ left:false,right:false,jumpHeld:false,jumpQueued:0,useQueued:0 };
+  guestInputState={ left:false,right:false,jumpHeld:false,jumpQueued:0,useQueued:0,usePendingUntil:0 };
   lastGuestInputAt=performance.now();
   $("result-overlay").classList.remove("show");
   $("disconnect-overlay").classList.remove("show");
@@ -1354,21 +1378,30 @@ function runnerSnapshot(r){
            vx:Math.round(r.vx), vy:Math.round(r.vy), f:r.facing,
            ph:Math.round(r.runPhase*100)/100, air:!r.onGround,
            sq:Math.round(r.squash*100)/100, b:r.berries, held:r.heldItem,
-           fx:fxString(r), boostT:r.boostT, slowT:r.slowT, stun:r.stun,
-           shieldT:r.shieldT, cp:r.checkpointX, fin:r.finished };
+           fx:fxString(r),
+           boostT:Math.round(r.boostT*100)/100, slowT:Math.round(r.slowT*100)/100,
+           stun:Math.round(r.stun*100)/100, shieldT:Math.round(r.shieldT*100)/100,
+           cp:Math.round(r.checkpointX), fin:r.finished };
 }
 function sendSnapshot(events,force){
   if(!race || race.mode!=="host" || !net.peerId) return;
   var now=performance.now();
-  // ~8 snapshots/sec: public MQTT brokers rate-limit each connection
-  // to about 10 messages/sec and silently drop the excess.
-  if(!force && now-race.lastSnapSentAt<130) return;
+  // ~9 snapshots/sec: public MQTT brokers rate-limit each connection
+  // to about 10 messages/sec and silently drop the excess. The guest
+  // extrapolates + smooths between snapshots, so 110ms stays fluid.
+  if(!force && now-race.lastSnapSentAt<110) return;
   race.lastSnapSentAt=now;
   var itemsMask=0;
   race.sharedItems.forEach(function(i){ itemsMask|=(1<<i); });
   sendNet({
     t:"snap", raceId:net.raceId,
     raceMs:race.simMs>0?Math.round(race.simMs):Math.round(now-race.startAt),
+    // RTT echo: guest stamps each input, host echoes the stamp back here
+    // (plus how long it sat on the host), so the guest gets a fresh
+    // latency estimate every snapshot without extra messages.
+    sentAt:Math.round(now),
+    echoTs:net.lastGuestInputTs||0,
+    echoAgeMs:net.lastGuestInputTs?Math.round(now-lastGuestInputAt):0,
     paused:race.paused,
     host:runnerSnapshot(race.me), guest:runnerSnapshot(race.opp),
     guestTaken:Array.from(race.opp.taken), itemsMask:itemsMask,
@@ -1440,11 +1473,17 @@ function stepAuthoritative(now,dt,raceMs){
       if(evBot) events.push(evBot);
     }
   } else {
-    while(guestInputState.useQueued>0){
+    while(guestInputState.useQueued>0 && race.opp.heldItem!==null){
       guestInputState.useQueued--;
       var evGuest=useHeldItem(race.opp,race.me,"opp");
       if(evGuest) events.push(evGuest);
     }
+    if(guestInputState.useQueued>0){
+      if(!guestInputState.usePendingUntil) guestInputState.usePendingUntil=now+750;
+      else if(now>guestInputState.usePendingUntil){
+        guestInputState.useQueued=0; guestInputState.usePendingUntil=0;
+      }
+    } else guestInputState.usePendingUntil=0;
   }
 
   events.forEach(handleItemEvent);
@@ -1467,24 +1506,131 @@ function stepGuestPrediction(now,dt,raceMs){
     // finish/shield-break are confirmed by the host snapshot, not locally
   }
   input.jumpQueued=false;
-  input.useQueued=false; // already streamed to the host via useSeq
-}
-/* Opponent position for the guest: interpolate/extrapolate host snapshots. */
-function oppView(now){
-  var cur=race.oppSnapCur, prev=race.oppSnapPrev;
-  if(!cur) return { x:START_X,y:GROUND_Y,facing:1,runPhase:0,airborne:false,fx:"",squash:0 };
-  var age=(now-cur.at)/1000;
-  var x=cur.s.x, y=cur.s.y;
-  if(prev && cur.at>prev.at){
-    var span=(cur.at-prev.at)/1000;
-    var vx=(cur.s.x-prev.s.x)/span, vy=(cur.s.y-prev.s.y)/span;
-    var ext=clamp(age,0,0.22);
-    x+=vx*ext; y+=vy*ext;
-  } else {
-    x+=cur.s.vx*clamp(age,0,0.22);
+
+  // Predict the pickup locally (same order as the host: pickup, then use)
+  // so the item button lights up immediately instead of a round trip later.
+  // The host still decides for real; a stale snapshot in the guard window
+  // must not undo the prediction (see applySnapshot).
+  if(race.me.heldItem===null && !race.me.finished){
+    var idx=touchingItemIndex(race.me,lv.items,race.sharedItems);
+    if(idx!==null){
+      race.sharedItems.add(idx);
+      race.me.heldItem=lv.items[idx].kind;
+      race.predictedPickup={ kind:race.me.heldItem, index:idx, clockMs:raceMs };
+      race.itemGuardUntilClock=raceMs+oneWayMs()+450;
+      handleItemEvent({ k:"pickup", who:"me", item:race.me.heldItem });
+      updateItemButton();
+    }
+  } else if(race.me.heldItem!==null &&
+            touchingItemIndex(race.me,lv.items,race.sharedItems)!==null &&
+            now-race.fullSlotToastAt>2600){
+    race.fullSlotToastAt=now;
+    showToast("已经存了一个道具啦，先用掉才能再捡");
   }
-  return { x:x,y:y,facing:cur.s.f,runPhase:cur.s.ph+age*8,airborne:cur.s.air,
-           fx:cur.s.fx,squash:cur.s.sq };
+
+  if(input.useQueued){
+    input.useQueued=false; // the press itself already streamed via useSeq
+    if(race.me.heldItem!==null){
+      var kind=race.me.heldItem;
+      race.me.heldItem=null;
+      race.predictedUse={ kind:kind, clockMs:raceMs };
+      race.itemGuardUntilClock=raceMs+oneWayMs()+450;
+      var info=ITEM_INFO[kind], result=null;
+      if(info.attack){
+        var oppFx=race.oppSnapCur?race.oppSnapCur.s.fx:"";
+        result=(oppFx&&oppFx.indexOf("h")>=0)?"blocked":null;
+        if(result!=="blocked"){
+          race.oppFxOverride={
+            fx:kind==="snail"?"s":"z",
+            untilClock:raceMs+(kind==="snail"?3600:kind==="banana"?1400:600)
+          };
+        }
+      } else applySelfItem(race.me,kind); // boost/shield start right now
+      handleItemEvent({ k:"use", who:"me", item:kind, result:result });
+      updateItemButton();
+    }
+  }
+}
+/* Where a snapshot pig should be `ageSec` after the snapshot was taken:
+   straight-line x, gravity arc y. Pure helper, unit-tested in /tmp. */
+function extrapolateSnap(s,ageSec){
+  ageSec=clamp(ageSec,0,0.55);
+  var x=s.x+(s.vx||0)*ageSec;
+  var y=s.y, vy=s.vy||0;
+  if(s.air){
+    y=s.y+vy*ageSec+0.5*GRAVITY*ageSec*ageSec;
+    vy=vy+GRAVITY*ageSec;
+    if(y>=GROUND_Y && vy>0){ y=GROUND_Y; vy=0; }
+  } else vy=0;
+  return { x:x, y:y, vx:s.vx||0, vy:vy };
+}
+/* Predicted position at race-clock time t (history is ~3s of samples).
+   Null when t is outside the recorded window. */
+function historyAt(hist,t){
+  if(!hist.length) return null;
+  if(t<hist[0].t-60 || t>hist[hist.length-1].t+60) return null;
+  if(t<=hist[0].t) return hist[0];
+  for(var i=hist.length-1;i>0;i--){
+    if(hist[i-1].t<=t){
+      var a=hist[i-1], b=hist[i], span=b.t-a.t;
+      var f=span>0?clamp((t-a.t)/span,0,1):0;
+      return { x:a.x+(b.x-a.x)*f, y:a.y+(b.y-a.y)*f };
+    }
+  }
+  return hist[hist.length-1];
+}
+/* Ease a correction offset toward its target: exponential approach with a
+   speed cap, so a new target never moves the pig in one visible step. */
+function easeCorrection(current,target,dt,rate,maxSpeed){
+  if(dt<=0) return current;
+  var step=(target-current)*(1-Math.exp(-rate*dt));
+  var cap=maxSpeed*dt;
+  return current+clamp(step,-cap,cap);
+}
+/* Advance the guest's rendered opponent one frame. The snapshot is already
+   ~one-way-delay old when it arrives, so the target is extrapolated to the
+   estimated current host time (clockMs); the rendered pig then chases that
+   moving target with velocity feed-forward — continuous motion at any
+   snapshot rate, no freeze-then-teleport. */
+function updateOppRender(dt,clockMs){
+  var cur=race.oppSnapCur;
+  if(!cur){
+    if(!race.oppRender) race.oppRender={ x:START_X,y:GROUND_Y,facing:1,
+      runPhase:0,airborne:false,fx:"",squash:0 };
+    return race.oppRender;
+  }
+  var target=extrapolateSnap(cur.s,(clockMs-cur.raceMs)/1000);
+  var r=race.oppRender;
+  if(!r || Math.abs(target.x-r.x)>210 || Math.abs(target.y-r.y)>210){
+    // First snapshot, or a respawn: place it directly, don't drag it across.
+    race.oppRender={ x:target.x,y:target.y,facing:cur.s.f,runPhase:cur.s.ph,
+      airborne:!!cur.s.air,fx:cur.s.fx,squash:cur.s.sq||0 };
+    return race.oppRender;
+  }
+  if(dt>0){
+    var stepX=target.vx*dt+(target.x-r.x)*(1-Math.exp(-dt*11));
+    var roomX=(target.x+target.vx*dt)-r.x;
+    if(stepX>0 && roomX>0) stepX=Math.min(stepX,roomX);
+    if(stepX<0 && roomX<0) stepX=Math.max(stepX,roomX);
+    // Speed caps: when a jump/blast first shows up in a snapshot the target
+    // can be far away; catch up over a few frames, never in one step.
+    r.x+=clamp(stepX,-640*dt,640*dt);
+    var stepY=target.vy*dt+(target.y-r.y)*(1-Math.exp(-dt*14));
+    var roomY=(target.y+target.vy*dt)-r.y;
+    if(stepY>0 && roomY>0) stepY=Math.min(stepY,roomY);
+    if(stepY<0 && roomY<0) stepY=Math.max(stepY,roomY);
+    r.y+=clamp(stepY,-820*dt,820*dt);
+    if(r.y>GROUND_Y) r.y=GROUND_Y;
+    r.squash=Math.max(0,(r.squash||0)-dt*5);
+    if(cur.s.sq>r.squash) r.squash=cur.s.sq;
+    if(!cur.s.air) r.runPhase+=dt*Math.abs(target.vx)*0.055;
+    else r.runPhase+=dt*2;
+  }
+  r.facing=cur.s.f;
+  r.airborne=!!cur.s.air && target.y<GROUND_Y-2;
+  r.fx=(race.oppFxOverride && clockMs<race.oppFxOverride.untilClock)
+    ? race.oppFxOverride.fx : cur.s.fx;
+  return r;
 }
 
 function paintRace(now,raceMs){
@@ -1496,9 +1642,12 @@ function paintRace(now,raceMs){
   var t=Math.max(0,raceMs/1000);
   var myLook=PIG_LOOKS[race.mySlot-1];
   var oppLook=PIG_LOOKS[race.mySlot===1?1:0];
+  var myRenderX=race.renderMeX!==undefined?race.renderMeX:race.me.x;
+  var myRenderY=race.renderMeY!==undefined?race.renderMeY:race.me.y;
   var opp;
   if(race.mode==="guest"){
-    var v=oppView(now);
+    var v=race.oppRender||{ x:START_X,y:GROUND_Y,facing:1,runPhase:0,
+                            airborne:false,fx:"",squash:0 };
     opp={ x:v.x,y:v.y,facing:v.facing,runPhase:v.runPhase,airborne:v.airborne,
           look:oppLook,name:race.oppName,squash:v.squash,alpha:0.92,fx:fxFromString(v.fx) };
   } else {
@@ -1507,12 +1656,12 @@ function paintRace(now,raceMs){
           squash:race.opp.squash,alpha:0.92,fx:fxOf(race.opp) };
   }
   // Nudge opponent sideways visually when overlapping so both stay visible.
-  if(Math.abs(opp.x-race.me.x)<46 && Math.abs(opp.y-race.me.y)<30) opp.x=race.me.x+48;
+  if(Math.abs(opp.x-myRenderX)<46 && Math.abs(opp.y-myRenderY)<30) opp.x=myRenderX+48;
   drawScene(ctx,{
     viewW:viewW,viewH:viewH,camX:race.camX,
     camY:viewH*0.82-GROUND_Y,t:t,level:race.level,
     pigs:[opp,{
-      x:race.me.x,y:race.me.y,facing:race.me.facing,runPhase:race.me.runPhase,
+      x:myRenderX,y:myRenderY,facing:race.me.facing,runPhase:race.me.runPhase,
       airborne:!race.me.onGround,look:myLook,name:myName(),
       squash:race.me.squash,alpha:1,fx:fxOf(race.me)
     }],
@@ -1552,19 +1701,20 @@ function updateHud(force){
   var now=performance.now();
   if(!force && now-lastHudAt<100) return;
   lastHudAt=now;
-  var oppX=race.mode==="guest"?(race.oppSnapCur?race.oppSnapCur.s.x:START_X):race.opp.x;
+  var oppX=race.mode==="guest"?(race.oppRender?race.oppRender.x:START_X):race.opp.x;
+  var myX=race.renderMeX!==undefined?race.renderMeX:race.me.x;
   var oppBerries=race.mode==="guest"?race.oppBerries:race.opp.berries;
   var oppHeld=race.mode==="guest"?race.oppHeld:race.opp.heldItem;
   $("hud-berries").textContent="🍓 你 "+race.me.berries+" · 对手 "+oppBerries+
     (fxBadges(race.me)?" "+fxBadges(race.me):"")+
     (oppHeld?" · 对方存着"+ITEM_INFO[oppHeld].emoji:"");
-  var gap=race.me.x-oppX;
+  var gap=myX-oppX;
   var gapText=gap>24?"领先 "+Math.max(1,Math.round(gap/40))+" 米":
               gap<-24?"落后 "+Math.max(1,Math.round(-gap/40))+" 米":"并排冲刺！";
   var pingText=(race.mode!=="solo"&&net.rtt!==null)?" · 延迟 "+Math.round(net.rtt)+"ms":"";
   $("hud-mid").textContent=gapText+" · "+(Math.max(0,race.raceMsShown)/1000).toFixed(1)+" 秒"+pingText;
   var finishX=race.level.finishX;
-  $("prog-me").style.left=clamp(race.me.x/finishX*100,0,100)+"%";
+  $("prog-me").style.left=clamp(myX/finishX*100,0,100)+"%";
   $("prog-opp").style.left=clamp(oppX/finishX*100,0,100)+"%";
   $("prog-me").style.background=PIG_LOOKS[race.mySlot-1].dark;
   $("prog-opp").style.background=PIG_LOOKS[race.mySlot===1?1:0].dark;
@@ -1619,9 +1769,22 @@ function stepRace(now,dt){
   }
   var clockMs;
   if(race.mode==="guest"){
-    clockMs=race.authAt>0
-      ? race.authRaceMs+(race.paused?0:(now-race.authAt))
-      : wallMs;
+    if(race.authAt>0){
+      var targetClock=race.authRaceMs+oneWayMs()+(now-race.authAt);
+      if(race.guestClockMs===null || Math.abs(targetClock-race.guestClockMs)>900){
+        race.guestClockMs=targetClock;
+      } else if(!race.paused && net.state==="online"){
+        race.guestClockMs+=dt*1000;
+        race.guestClockMs+=clamp(targetClock-race.guestClockMs,-dt*150,dt*150);
+      } else {
+        // Paused/reconnecting: host sim time is frozen, so just settle.
+        race.guestClockMs+=clamp(targetClock-race.guestClockMs,-dt*150,dt*150);
+      }
+      clockMs=race.guestClockMs;
+    } else {
+      clockMs=wallMs;
+      race.guestClockMs=wallMs;
+    }
   } else {
     clockMs=wallMs<0?wallMs:race.simMs;
   }
@@ -1655,11 +1818,32 @@ function stepRace(now,dt){
     if(race.mode==="host"){ guestInputState.jumpQueued=0; guestInputState.useQueued=0; }
   }
 
-  // Camera follows whoever is in front.
-  var oppX=race.mode==="guest"?oppView(now).x:race.opp.x;
-  var leaderX=Math.max(race.me.x,oppX);
-  race.camX=advanceCamera(race.camX,leaderX,VIEW_W,dt,race.level.worldW);
-  race.danger=clockMs>1500 && !race.done && (race.me.x-race.camX<140);
+  if(race.mode==="guest"){
+    if(wallMs>=0 && !race.done && !race.paused && net.state==="online"){
+      var hist=race.myHistory;
+      var sample={ t:clockMs, x:race.me.x, y:race.me.y };
+      if(hist.length && Math.abs(hist[hist.length-1].t-clockMs)<1)
+        hist[hist.length-1]=sample;
+      else hist.push(sample);
+      while(hist.length && hist[0].t<clockMs-3000) hist.shift();
+    }
+    race.corrOx=easeCorrection(race.corrOx,race.corrTargetX,dt,7,240);
+    race.corrOy=easeCorrection(race.corrOy,race.corrTargetY,dt,10,320);
+    race.renderMeX=race.me.x+race.corrOx;
+    race.renderMeY=race.me.y+race.corrOy;
+    updateOppRender(dt,clockMs);
+  } else {
+    race.renderMeX=race.me.x;
+    race.renderMeY=race.me.y;
+  }
+
+  // Camera follows whoever is in front (smoothed positions on the guest,
+  // so it glides instead of jumping with each snapshot).
+  var oppX=race.mode==="guest"?(race.oppRender?race.oppRender.x:START_X):race.opp.x;
+  var leaderX=Math.max(race.renderMeX,oppX);
+  race.camX=advanceCamera(race.camX,leaderX,VIEW_W,dt,race.level.worldW,
+                          race.mode==="guest"?5.6:7);
+  race.danger=clockMs>1500 && !race.done && (race.renderMeX-race.camX<140);
 
   // Win / elimination — authoritative modes only; guest waits for host result.
   if(race.mode!=="guest" && wallMs>=0 && !race.done){
@@ -1690,8 +1874,9 @@ function stepRace(now,dt){
    房间号对应 topic：xxz-pig-race/v1/<房间号>/h2g（房主→客人）和 /g2h（客人→房主）。
    双方按同一顺序尝试多个公共 broker，客人会逐个中继找房主，直到找到为止；
    断线后自动重连/换中继继续找，界面上会显示连的是哪个中继、卡在哪一步。
-   公共 broker 对单条连接限速约 10 条/秒（实测），所以快照和输入都控制在
-   约 8 条/秒以内：快照 130ms 一次，客人输入合并发送、心跳 250ms。 */
+   公共 broker 对单条连接限速约 10 条/秒（实测），所以快照约 9 条/秒
+   （110ms 一次），客人按键变化立即发（最密 55ms 一次）、心跳 350ms。
+   延迟靠客人端预测+平滑吸收（见文件头），不靠堆消息频率。 */
 var BROKERS=[
   { name:"EMQX国内",  url:"wss://broker-cn.emqx.io:8084/mqtt" },
   { name:"EMQX全球",  url:"wss://broker.emqx.io:8084/mqtt" },
@@ -1712,7 +1897,9 @@ var net={
   lastPeerMsgAt:0, raceId:0,
   startRepeatTimer:null, resultRepeatTimer:null,
   searchFound:false, joinFull:false, fullReplyAt:0,
-  lastLobbyAt:0, lastHbAt:0, lastPingAt:0
+  lastLobbyAt:0, lastHbAt:0, lastPingAt:0,
+  lastGuestInputTs:0, lastSnapSentAtHost:0, lastSnapReceivedAt:0,
+  lastAckSnapSentAt:0
 };
 var lastInputSentAt=0, inputTrailTimer=null;
 
@@ -1909,16 +2096,32 @@ function sendNet(msg){
   msg.from=net.myId;
   try{ net.client.publish(pubTopic(),JSON.stringify(msg)); }catch(e){}
 }
-/* Guest input: coalesce to at most ~8 publishes/sec (broker rate limit).
-   jumpSeq/useSeq counters ride along, so no press is ever lost. */
+/* Smoothed round-trip estimate; one-way delay drives the guest's clock,
+   opponent extrapolation and correction timing. */
+function noteRttSample(sample){
+  if(sample>15 && sample<3000)
+    net.rtt=net.rtt===null?sample:net.rtt*0.75+sample*0.25;
+}
+function oneWayMs(){
+  return net.rtt===null?140:clamp(net.rtt/2,25,450);
+}
+/* Guest input: key changes go out immediately (a press must not sit in a
+   coalescing queue on top of a 580ms relay), capped at one publish per
+   55ms so mashing can't trip the broker rate limit; a trailing send
+   carries the final state. jumpSeq/useSeq counters ride along, so no
+   press is ever lost. Each input is stamped for the snapshot RTT echo,
+   and acks the last snapshot so the host can measure latency too. */
 function sendInputSoon(){
   if(net.role!=="guest" || !net.client || !net.client.isConnected()) return;
   var now=performance.now();
-  var wait=125-(now-lastInputSentAt);
+  var wait=55-(now-lastInputSentAt);
   if(wait<=0){
     lastInputSentAt=now;
     sendNet({ t:"input", left:input.left, right:input.right, jumpHeld:input.jumpHeld,
-              jumpSeq:input.jumpSeq, useSeq:input.useSeq });
+              jumpSeq:input.jumpSeq, useSeq:input.useSeq,
+              ts:Math.round(now),
+              ackSnapSentAt:net.lastSnapSentAtHost||0,
+              ackAgeMs:net.lastSnapReceivedAt?Math.round(now-net.lastSnapReceivedAt):0 });
   } else if(!inputTrailTimer){
     inputTrailTimer=setTimeout(function(){
       inputTrailTimer=null;
@@ -1944,6 +2147,8 @@ function destroyNet(delayCloseMs){
   net.brokerIdx=-1; net.brokerName=""; net.state="idle";
   net.myReady=false; net.oppReady=false; net.rtt=null; net.phase="room";
   net.welcomed=false; net.searchFound=false; net.joinFull=false;
+  net.lastGuestInputTs=0; net.lastSnapSentAtHost=0; net.lastSnapReceivedAt=0;
+  net.lastAckSnapSentAt=0;
   setTimeout(function(){ net.intentionalClose=false; },300);
 }
 function resetNetForNewAttempt(role){
@@ -2212,7 +2417,8 @@ function updateRoomUi(){
   else{
     if(guestHere) parts.push(hostIsMe?"朋友在线":"房主在线");
     if(net.rtt!==null)
-      parts.push("延迟约 "+Math.round(net.rtt)+" 毫秒"+(net.rtt>260?"，有点高，可能会卡":""));
+      parts.push("延迟约 "+Math.round(net.rtt)+" 毫秒"+
+        (net.rtt>260?"，有点高——画面已做平滑，自己的猪会立刻跟手":""));
   }
   $("ping-line").textContent=parts.join(" · ");
   updateResultReadyNote();
@@ -2364,6 +2570,11 @@ function handleNetMessage(msg){
       else if(screen==="room") updateRoomUi();
     } else if(msg.t==="input"){
       lastGuestInputAt=now;
+      if(typeof msg.ts==="number") net.lastGuestInputTs=msg.ts;
+      if(msg.ackSnapSentAt && msg.ackSnapSentAt!==net.lastAckSnapSentAt){
+        net.lastAckSnapSentAt=msg.ackSnapSentAt;
+        noteRttSample(now-msg.ackSnapSentAt-(msg.ackAgeMs||0));
+      }
       guestInputState.left=!!msg.left;
       guestInputState.right=!!msg.right;
       guestInputState.jumpHeld=!!msg.jumpHeld;
@@ -2384,7 +2595,7 @@ function handleNetMessage(msg){
     } else if(msg.t==="ping"){
       sendNet({ t:"pong", ts:msg.ts });
     } else if(msg.t==="pong"){
-      if(typeof msg.ts==="number") net.rtt=now-msg.ts;
+      if(typeof msg.ts==="number") noteRttSample(now-msg.ts);
       if(screen==="room") updateRoomUi();
     } else if(msg.t==="toLobby"){
       backToRoomBoth();
@@ -2457,7 +2668,7 @@ function handleNetMessage(msg){
     } else if(msg.t==="ping"){
       sendNet({ t:"pong", ts:msg.ts });
     } else if(msg.t==="pong"){
-      if(typeof msg.ts==="number") net.rtt=now-msg.ts;
+      if(typeof msg.ts==="number") noteRttSample(now-msg.ts);
       if(screen==="room") updateRoomUi();
     } else if(msg.t==="bye"){
       onHostLeft("bye");
@@ -2468,43 +2679,89 @@ function applySnapshot(msg){
   if(!race || race.mode!=="guest") return;
   if(msg.raceId!==undefined && race.raceId!==undefined && msg.raceId!==race.raceId) return;
   var now=performance.now();
+  // Fresh latency from the input-stamp echo (see sendSnapshot/sendInputSoon).
+  if(msg.sentAt){ net.lastSnapSentAtHost=msg.sentAt; net.lastSnapReceivedAt=now; }
+  if(msg.echoTs && msg.echoTs!==race.lastEchoTs){
+    race.lastEchoTs=msg.echoTs;
+    noteRttSample(now-msg.echoTs-(msg.echoAgeMs||0));
+  }
   race.authRaceMs=msg.raceMs; race.authAt=now;
   race.paused=!!msg.paused;
   race.oppSnapPrev=race.oppSnapCur;
-  race.oppSnapCur={ s:msg.host, at:now };
+  race.oppSnapCur={ s:msg.host, at:now, raceMs:msg.raceMs };
   race.oppBerries=msg.host.b||0;
   race.oppHeld=msg.host.held||null;
   race.sharedItems=new Set();
   for(var i=0;i<8;i++) if(msg.itemsMask&(1<<i)) race.sharedItems.add(i);
+  // A locally predicted pickup the host hasn't seen yet stays hidden.
+  if(race.predictedPickup && msg.raceMs<race.itemGuardUntilClock)
+    race.sharedItems.add(race.predictedPickup.index);
   var auth=msg.guest;
   if(auth){
-    var dx=auth.x-race.me.x, dy=auth.y-race.me.y;
-    if(Math.abs(dx)>160||Math.abs(dy)>160){
-      race.me.x=auth.x; race.me.y=auth.y; race.me.vx=auth.vx; race.me.vy=auth.vy;
-    } else {
-      // Gentle, capped correction: snapshots arrive ~8x/sec through the
-      // relay, and an uncapped pull would make my own pig jitter.
-      race.me.x+=clamp(dx*0.4,-16,16);
-      race.me.y+=clamp(dy*0.4,-20,20);
+    /* Lag-compensated correction. The snapshot describes where the host
+       had my pig at msg.raceMs — roughly a one-way delay ago — so compare
+       it with where my prediction had the pig at that same race-clock
+       time, NOT with where it is now. (Comparing with "now" was the old
+       bug: at 580ms RTT the pig is ~85px further along, so every snapshot
+       yanked it backwards.) The difference becomes a render-offset target
+       that easeCorrection() applies gradually; the physics pig itself is
+       never teleported except for a genuine respawn-sized divergence. */
+    var hist=historyAt(race.myHistory,msg.raceMs);
+    if(hist){
+      var dx=auth.x-hist.x, dy=auth.y-hist.y;
+      if(Math.abs(dx)>190 || Math.abs(dy)>190){
+        var placed=extrapolateSnap(auth,oneWayMs()/1000);
+        race.me.x=placed.x; race.me.y=placed.y;
+        race.me.vx=auth.vx||0; race.me.vy=placed.vy;
+        race.corrOx=0; race.corrOy=0;
+        race.corrTargetX=0; race.corrTargetY=0;
+        race.myHistory=[];
+        race.renderMeX=race.me.x; race.renderMeY=race.me.y;
+      } else {
+        race.corrTargetX=clamp(dx,-110,110);
+        race.corrTargetY=clamp(dy,-80,80);
+      }
     }
-    race.me.berries=auth.b||0;
-    race.me.heldItem=auth.held||null;
-    race.me.boostT=auth.boostT||0;
-    race.me.slowT=auth.slowT||0;
-    race.me.stun=auth.stun||0;
-    race.me.shieldT=auth.shieldT||0;
-    race.me.checkpointX=auth.cp||START_X;
-    race.me.taken=new Set(msg.guestTaken||[]);
+    var ageSec=clamp(oneWayMs()/1000,0,0.6);
+    // Berries/checkpoint only ever grow; union with the local prediction
+    // so a stale snapshot can't un-collect a berry I already ate on screen.
+    (msg.guestTaken||[]).forEach(function(bi){ race.me.taken.add(bi); });
+    race.me.berries=Math.max(race.me.berries,auth.b||0);
+    race.me.checkpointX=Math.max(race.me.checkpointX,auth.cp||START_X);
+    race.me.finished=!!auth.fin;
+    race.me.slowT=Math.max(0,(auth.slowT||0)-ageSec);
+    race.me.stun=Math.max(0,(auth.stun||0)-ageSec);
+    // Held item / boost / shield: skip stale values while a locally
+    // predicted pickup/use is still in flight to the host.
+    if(msg.raceMs>=race.itemGuardUntilClock){
+      race.me.heldItem=auth.held||null;
+      race.me.boostT=Math.max(0,(auth.boostT||0)-ageSec);
+      race.me.shieldT=Math.max(0,(auth.shieldT||0)-ageSec);
+    }
     updateItemButton();
   }
   (msg.events||[]).forEach(function(ev){
     // Host events are from the host's point of view; flip who for guest.
     var flipped={ k:ev.k, item:ev.item, result:ev.result,
                   who:ev.who==="me"?"opp":"me" };
+    // Already toasted/sounded when predicted locally — don't repeat it.
+    if(flipped.who==="me" && ev.k==="pickup" && race.predictedPickup &&
+       race.predictedPickup.kind===ev.item &&
+       Math.abs(msg.raceMs-race.predictedPickup.clockMs)<3000){
+      race.predictedPickup=null; return;
+    }
+    if(flipped.who==="me" && ev.k==="use" && race.predictedUse &&
+       race.predictedUse.kind===ev.item &&
+       Math.abs(msg.raceMs-race.predictedUse.clockMs)<3000){
+      race.predictedUse=null; return;
+    }
     if(ev.k==="pickup"||ev.k==="use") handleItemEvent(flipped);
     else if(ev.k==="shieldbreak"&&flipped.who==="me") handleItemEvent(flipped);
     // jump/berry/respawn of my own pig already sounded via prediction
   });
+  if(msg.raceMs>race.itemGuardUntilClock+2500){
+    race.predictedPickup=null; race.predictedUse=null;
+  }
 }
 function applyResult(msg){
   if(!race || race.mode!=="guest" || race.done) return;
@@ -2568,7 +2825,7 @@ setInterval(function(){
       sendNet({ t:"hb", ready:net.myReady });
     }
     var peerHere=net.role==="host"?!!net.peerId:net.welcomed;
-    if(peerHere && !racing && now-net.lastPingAt>3000){
+    if(peerHere && !racing && now-net.lastPingAt>1500){
       net.lastPingAt=now;
       sendNet({ t:"ping", ts:now });
     }
@@ -2707,7 +2964,7 @@ function frame(now){
   if(screen==="race" && race){
     stepRace(now,dt);
     // Guest input heartbeat so the host knows the stream is alive.
-    if(race.mode==="guest" && !race.done && now-lastInputSentAt>250) sendInputSoon();
+    if(race.mode==="guest" && !race.done && now-lastInputSentAt>350) sendInputSoon();
   } else if(screen==="home"){
     drawHero(now);
   }
