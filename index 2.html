@@ -1,0 +1,2355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>小香猪双人竞速 · 联机版</title>
+<style>
+  :root{
+    --bg1:#aee7ff; --bg2:#ffe3ee; --card:#ffffff; --ink:#4a2c35; --dim:#8a6a72;
+    --pink:#ff8fab; --pink-deep:#e85d84; --yellow:#ffd93d; --green:#57b25e;
+    --line:rgba(74,44,53,.10); --shadow:0 10px 30px rgba(74,44,53,.14);
+    --input-bg:#fff7fa;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg1:#1d2b45; --bg2:#3a2438; --card:#2a2130; --ink:#ffeef3; --dim:#c9a7b2;
+      --line:rgba(255,238,243,.14); --shadow:0 10px 30px rgba(0,0,0,.4);
+      --input-bg:#241b2a;
+    }
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:ui-rounded,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);
+    background:linear-gradient(180deg,var(--bg1) 0%,var(--bg2) 78%);
+    min-height:100dvh;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  button{font:inherit;cursor:pointer;border:0}
+  button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+  .screen{display:none}
+  .screen.active{display:block}
+  .wrap{max-width:720px;margin:0 auto;padding:18px 16px 40px}
+  .hero{position:relative;border-radius:24px;overflow:hidden;box-shadow:var(--shadow);background:#aee7ff}
+  .hero canvas{display:block;width:100%;height:auto}
+  .hero-title{position:absolute;left:0;right:0;top:14px;text-align:center;pointer-events:none;padding:0 12px}
+  .hero-title h1{margin:0;font-size:clamp(28px,7vw,44px);font-weight:900;letter-spacing:.02em;color:#4a2c35;
+    text-shadow:0 2px 0 rgba(255,255,255,.85)}
+  .hero-title p{margin:4px 0 0;font-size:clamp(13px,3.6vw,16px);font-weight:800;color:#7a4a58;
+    text-shadow:0 1px 0 rgba(255,255,255,.85)}
+  .card{background:var(--card);border-radius:20px;box-shadow:var(--shadow);padding:18px;margin-top:16px}
+  .card h2{margin:0 0 6px;font-size:20px;font-weight:900}
+  .card .sub{margin:0 0 14px;color:var(--dim);font-size:14px;line-height:1.55}
+  label.fld{display:block;font-size:13px;font-weight:800;color:var(--dim);margin:0 0 6px}
+  input[type=text]{
+    width:100%;min-height:52px;border-radius:14px;border:2px solid var(--line);
+    background:var(--input-bg);color:var(--ink);font:inherit;font-size:17px;font-weight:700;
+    padding:10px 14px;
+  }
+  input.code-input{text-transform:uppercase;letter-spacing:.35em;text-align:center;font-size:22px;font-weight:900}
+  .btn{
+    display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
+    min-height:56px;border-radius:16px;font-size:18px;font-weight:900;color:#fff;
+    background:var(--pink);box-shadow:0 6px 16px rgba(232,93,132,.35);
+    padding:12px 16px;text-align:center;
+  }
+  .btn:active{transform:scale(.985)}
+  .btn:disabled{opacity:.55;cursor:default;transform:none}
+  .btn.secondary{background:var(--card);color:var(--ink);border:2px solid var(--line);box-shadow:none}
+  .btn.green{background:var(--green);box-shadow:0 6px 16px rgba(87,178,94,.35)}
+  .btn.small{min-height:48px;font-size:15px;border-radius:13px}
+  .row{display:flex;gap:10px}
+  .row>*{flex:1}
+  .divider{display:flex;align-items:center;gap:12px;color:var(--dim);font-size:13px;font-weight:800;margin:16px 0}
+  .divider::before,.divider::after{content:"";flex:1;height:2px;background:var(--line);border-radius:2px}
+  .status{
+    display:none;margin-top:14px;border-radius:14px;padding:12px 14px;font-size:14px;
+    font-weight:700;line-height:1.55;background:#fff3d6;color:#7a5510;border:2px solid #ffe1a0;
+  }
+  .status.show{display:block}
+  .status.err{background:#ffe3e3;color:#8f2432;border-color:#ffb3ba}
+  .status.ok{background:#e2f6e4;color:#256b2e;border-color:#a9dfb0}
+  @media (prefers-color-scheme: dark){
+    .status{background:#3d3319;color:#ffe1a0;border-color:#6b5a26}
+    .status.err{background:#452028;color:#ffb3ba;border-color:#7a3542}
+    .status.ok{background:#1e3a24;color:#a9dfb0;border-color:#356b40}
+  }
+  .steps{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+  .steps li{display:flex;gap:10px;align-items:flex-start;font-size:14.5px;line-height:1.5;font-weight:600}
+  .steps .n{flex:0 0 24px;height:24px;border-radius:50%;background:var(--pink);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;margin-top:1px}
+  .rules{margin:0;padding-left:20px;display:grid;gap:7px;font-size:14.5px;line-height:1.55;font-weight:600}
+  .items{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin-top:12px}
+  .item{background:var(--input-bg);border:2px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center}
+  .item .emo{font-size:30px;line-height:1.1}
+  .item .nm{font-weight:900;font-size:15px;margin-top:4px}
+  .item .ds{color:var(--dim);font-size:12.5px;line-height:1.45;margin-top:3px;font-weight:600}
+  details{margin-top:14px}
+  summary{min-height:44px;display:flex;align-items:center;font-weight:900;cursor:pointer;font-size:15px}
+  details .rules{margin-top:6px}
+  .foot{text-align:center;color:var(--dim);font-size:13px;font-weight:600;margin-top:20px;line-height:1.6}
+  /* ---- room lobby ---- */
+  .room-code{font-size:clamp(40px,12vw,58px);font-weight:900;letter-spacing:.22em;text-align:center;
+    margin:6px 0 2px;color:var(--pink-deep)}
+  .room-code-label{text-align:center;color:var(--dim);font-weight:800;font-size:13px}
+  .link-row{display:flex;gap:10px;margin-top:14px}
+  .link-row input{flex:1;min-width:0;font-size:13.5px;font-weight:600}
+  .link-row .btn{flex:0 0 auto;width:auto;padding:12px 18px}
+  .players{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .player{border:2px solid var(--line);border-radius:16px;padding:14px 10px;text-align:center;background:var(--input-bg)}
+  .player .pig{font-size:34px;line-height:1.1}
+  .player .pn{font-weight:900;font-size:16px;margin-top:4px;word-break:break-all}
+  .player .ps{font-size:13px;font-weight:800;color:var(--dim);margin-top:3px}
+  .player.ready{border-color:var(--green)}
+  .player.ready .ps{color:var(--green)}
+  .wins-line{text-align:center;font-weight:900;margin-top:12px;font-size:15px}
+  /* ---- race ---- */
+  #screen-race{position:fixed;inset:0;background:#aee7ff;overflow:hidden;z-index:10}
+  #stage{position:absolute;left:0;top:0;overflow:hidden;background:#aee7ff;touch-action:none}
+  #game-canvas{display:block;width:100%;height:100%}
+  .hud{position:absolute;left:0;right:0;top:0;padding:8px 14px 0;pointer-events:none;color:#4a2c35}
+  .hud-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-size:14px;font-weight:900;text-shadow:0 1px 0 rgba(255,255,255,.75)}
+  .hud-bar .mid{text-align:center;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
+  .hud-btns{display:flex;gap:6px;pointer-events:auto}
+  .hud-btn{min-height:36px;min-width:44px;border-radius:999px;background:rgba(255,255,255,.85);
+    color:#4a2c35;font-size:12.5px;font-weight:900;padding:6px 12px;box-shadow:0 2px 8px rgba(74,44,53,.18)}
+  .progress{position:relative;height:26px;margin:2px 4px 0}
+  .progress .track{position:absolute;left:0;right:0;top:50%;height:9px;transform:translateY(-50%);
+    border-radius:999px;background:rgba(255,255,255,.72);box-shadow:inset 0 0 0 1px rgba(74,44,53,.08)}
+  .progress .castle{position:absolute;right:-2px;top:50%;transform:translateY(-50%);font-size:16px}
+  .progress .dot{position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:50%;
+    display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;
+    border:2px solid #fff;box-shadow:0 2px 6px rgba(74,44,53,.3)}
+  .progress .dot.me{width:26px;height:26px;font-size:11px;background:#ff8fab;z-index:2}
+  .progress .dot.opp{width:22px;height:22px;font-size:10px;background:#4cc9d8}
+  .banner{position:absolute;left:0;right:0;display:flex;justify-content:center;padding:0 16px;pointer-events:none}
+  .banner span{border-radius:999px;padding:7px 16px;font-size:14px;font-weight:900;text-align:center;
+    box-shadow:0 4px 14px rgba(74,44,53,.25)}
+  #danger-banner{top:74px;display:none}
+  #danger-banner span{background:#d63a47;color:#fff;animation:pulse .7s infinite alternate}
+  @keyframes pulse{from{transform:scale(1)}to{transform:scale(1.06)}}
+  #toast{top:112px;display:none}
+  #toast span{background:rgba(74,44,53,.88);color:#fff}
+  #paused-banner{top:150px;display:none}
+  #paused-banner span{background:#fff3d6;color:#7a5510}
+  .danger-edge{position:absolute;left:0;top:0;bottom:0;width:44px;pointer-events:none;display:none;
+    background:linear-gradient(90deg,rgba(214,58,71,.55),transparent)}
+  #countdown{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none}
+  #countdown span{font-size:clamp(64px,18vh,120px);font-weight:900;color:#fff;
+    text-shadow:0 5px 0 rgba(74,44,53,.35)}
+  .touch{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;
+    justify-content:space-between;padding:0 18px 14px;pointer-events:none}
+  .touch .cluster{display:flex;gap:12px;align-items:flex-end}
+  .tbtn{pointer-events:auto;user-select:none;-webkit-user-select:none;touch-action:none;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:50%;
+    background:rgba(255,255,255,.82);color:#4a2c35;font-weight:900;
+    box-shadow:0 5px 16px rgba(74,44,53,.22);border:2px solid rgba(255,255,255,.9)}
+  .tbtn:active{background:#ffd9e2}
+  .tbtn.dir{width:68px;height:68px;font-size:26px}
+  .tbtn.jump{width:84px;height:84px;font-size:22px;background:rgba(255,143,171,.94);color:#fff}
+  .tbtn.jump:active{background:#ff7d9f}
+  .tbtn.item{width:74px;height:74px;background:rgba(255,217,61,.96);border-color:#fff}
+  .tbtn.item .emo{font-size:28px;line-height:1}
+  .tbtn.item .cap{font-size:10.5px;margin-top:2px}
+  .tbtn.item.empty{background:rgba(255,255,255,.38);color:rgba(74,44,53,.55);
+    border:2px dashed rgba(255,255,255,.85);box-shadow:none;font-size:14px}
+  .overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    padding:18px;background:rgba(74,44,53,.28);z-index:5}
+  .overlay.show{display:flex}
+  .overlay-card{background:#fff;color:#4a2c35;border-radius:22px;padding:22px 20px;width:100%;
+    max-width:440px;max-height:92%;overflow:auto;text-align:center;box-shadow:0 18px 44px rgba(74,44,53,.35)}
+  .overlay-card h2{margin:0;font-size:clamp(24px,6vw,34px);font-weight:900;line-height:1.25}
+  .overlay-card p{margin:10px 0 0;color:#8a6a72;font-size:14.5px;font-weight:700;line-height:1.6}
+  .overlay-card .btn{margin-top:16px}
+  .overlay-card .btn.secondary{background:#fff;color:#4a2c35}
+  #rotate-hint{bottom:118px;top:auto;display:none;z-index:4}
+  #rotate-hint span{background:rgba(74,44,53,.88);color:#fff}
+  @media (max-width:420px){
+    .players{grid-template-columns:1fr 1fr}
+    .hud-bar{font-size:12.5px}
+    .tbtn.dir{width:62px;height:62px}
+    .tbtn.jump{width:78px;height:78px}
+    .tbtn.item{width:68px;height:68px}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<section id="screen-home" class="screen active">
+  <div class="wrap">
+    <div class="hero">
+      <canvas id="hero-canvas" width="760" height="250" role="img" aria-label="两只小香猪在赛道上竞速"></canvas>
+      <div class="hero-title">
+        <h1>🐷 小香猪双人竞速</h1>
+        <p>发个链接，朋友点开就能和你联机跑</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>联机对战</h2>
+      <p class="sub">不用注册、不用下载。创建房间后，把邀请链接或房间号发给朋友，TA 打开就能加入。</p>
+      <label class="fld" for="name-input">你的昵称</label>
+      <input type="text" id="name-input" maxlength="8" placeholder="小香猪" autocomplete="off">
+      <div style="height:14px"></div>
+      <button class="btn" id="btn-create" type="button">创建房间，邀请朋友</button>
+      <div class="divider">或者加入朋友的房间</div>
+      <label class="fld" for="code-input">6 位房间号</label>
+      <input type="text" id="code-input" class="code-input" maxlength="6" placeholder="ABC123"
+             autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <div style="height:12px"></div>
+      <button class="btn green" id="btn-join" type="button">加入房间</button>
+      <div class="status" id="home-status" role="status"></div>
+      <details>
+        <summary>连不上怎么办？点这里看</summary>
+        <ul class="rules">
+          <li>先确认房间号没输错，创建房间的朋友还停留在房间页面（不要关掉或切后台太久）。</li>
+          <li>联机是两个人的浏览器直接连接，校园网、公司网有时会拦。可以换手机流量或家里 Wi-Fi 再试。</li>
+          <li>两个人刷新页面重新创建 / 加入一次，很多问题就好了。</li>
+          <li>还是不行的话，先玩下面的单人练习，换个网络再联机。</li>
+        </ul>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>单人练习</h2>
+      <p class="sub">先和电脑猪练一局，熟悉赛道和道具，再去和朋友对战。</p>
+      <button class="btn secondary" id="btn-solo" type="button">🐷 和电脑猪练一局</button>
+    </div>
+
+    <div class="card">
+      <h2>怎么玩</h2>
+      <ol class="steps">
+        <li><span class="n">1</span><span>横屏赛跑：手机横过来玩，屏幕按钮左右跑、跳；电脑用方向键 / AD 移动，空格跳，E 用道具。</span></li>
+        <li><span class="n">2</span><span>镜头只跟着跑得最快的那只猪。慢的那只被甩出屏幕左边，就直接输了，所以别停下！</span></li>
+        <li><span class="n">3</span><span>每局赛道都随机生成、路程很长，先跑到城堡的赢。尖刺、刺猬、泥坑和断崖都会拖慢你，掉下去或碰到刺会回到上一个旗子处。</span></li>
+        <li><span class="n">4</span><span>整条赛道只有约 4 个道具，都藏在高台上不好拿。捡到最多存 1 个，不会自动用，要自己点道具按钮找准时机放。</span></li>
+      </ol>
+      <div class="items">
+        <div class="item"><div class="emo">🌶️</div><div class="nm">辣椒加速</div><div class="ds">自己跑得飞快一小会儿</div></div>
+        <div class="item"><div class="emo">🛡️</div><div class="nm">护盾</div><div class="ds">挡一次捣乱或尖刺</div></div>
+        <div class="item"><div class="emo">🍌</div><div class="nm">香蕉皮</div><div class="ds">让对方滑倒停住</div></div>
+        <div class="item"><div class="emo">🐌</div><div class="nm">蜗牛咒</div><div class="ds">让对方变慢好几秒</div></div>
+        <div class="item"><div class="emo">💨</div><div class="nm">屁屁喷射</div><div class="ds">把对方吹退一大截</div></div>
+      </div>
+    </div>
+
+    <p class="foot">比赛时请不要切到后台或锁屏，不然会卡住。<br>房间号只在这一局有效，关掉页面房间就没了。</p>
+  </div>
+</section>
+
+<!-- ============ ROOM LOBBY ============ -->
+<section id="screen-room" class="screen">
+  <div class="wrap">
+    <div class="card" style="margin-top:6px">
+      <div class="room-code-label">房间号 · 发给朋友</div>
+      <div class="room-code" id="room-code">------</div>
+      <div class="link-row">
+        <input type="text" id="invite-link" readonly aria-label="邀请链接">
+        <button class="btn small" id="btn-copy-link" type="button">复制链接</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn secondary small" id="btn-copy-code" type="button">复制房间号</button>
+        <button class="btn secondary small" id="btn-share" type="button">分享给朋友</button>
+      </div>
+      <p class="sub" style="margin:12px 0 0">朋友打开链接会自动加入；也可以让 TA 打开这个游戏，输入上面的房间号加入。</p>
+      <div class="players">
+        <div class="player" id="player-host">
+          <div class="pig">🐷</div>
+          <div class="pn" id="host-name">房主</div>
+          <div class="ps" id="host-state">等待中…</div>
+        </div>
+        <div class="player" id="player-guest">
+          <div class="pig">🐽</div>
+          <div class="pn" id="guest-name">等朋友进来</div>
+          <div class="ps" id="guest-state">还没人加入</div>
+        </div>
+      </div>
+      <div class="wins-line" id="wins-line"></div>
+      <div class="status" id="room-status" role="status"></div>
+      <div style="height:14px"></div>
+      <button class="btn" id="btn-ready" type="button" disabled>等朋友进来</button>
+      <div style="height:10px"></div>
+      <button class="btn secondary" id="btn-leave-room" type="button">离开房间</button>
+      <p class="sub" style="margin:14px 0 0;text-align:center" id="ping-line"></p>
+    </div>
+    <div class="card">
+      <h2>开跑前提醒</h2>
+      <ul class="rules">
+        <li>两个人都要点「我准备好了」，就会自动开跑，每局都是新地图。</li>
+        <li>把手机横过来玩；比赛时不要切后台。</li>
+        <li>镜头跟着最快的猪，落在屏幕外就输了。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RACE ============ -->
+<section id="screen-race" class="screen" aria-label="竞速赛道">
+  <div id="stage">
+    <canvas id="game-canvas" role="img" aria-label="小香猪竞速赛道画面"></canvas>
+    <div class="hud">
+      <div class="hud-bar">
+        <span id="hud-berries">🍓 你 0 · 对手 0</span>
+        <span class="mid" id="hud-mid">并排冲刺！ · 0.0 秒</span>
+        <span class="hud-btns">
+          <button class="hud-btn" id="btn-fullscreen" type="button" aria-label="全屏横屏">⛶ 横屏</button>
+          <button class="hud-btn" id="btn-sound" type="button" aria-label="开关声音">🔊</button>
+          <button class="hud-btn" id="btn-exit-race" type="button">退出</button>
+        </span>
+      </div>
+      <div class="progress" aria-hidden="true">
+        <div class="track"></div>
+        <span class="castle">🏰</span>
+        <span class="dot opp" id="prog-opp">猪</span>
+        <span class="dot me" id="prog-me">你</span>
+      </div>
+    </div>
+    <div class="danger-edge" id="danger-edge"></div>
+    <div class="banner" id="danger-banner"><span>⚠️ 快被镜头甩下了，快跑！</span></div>
+    <div class="banner" id="toast"><span id="toast-text"></span></div>
+    <div class="banner" id="paused-banner"><span id="paused-text">对方网络卡住了，暂停等一下…</span></div>
+    <div class="banner" id="rotate-hint"><span>📱↻ 把手机横过来，就是横屏啦</span></div>
+    <div id="countdown"><span id="countdown-text">3</span></div>
+
+    <div class="touch" id="touch-controls">
+      <div class="cluster">
+        <button class="tbtn dir" id="btn-left" type="button" aria-label="向左跑">◀</button>
+        <button class="tbtn dir" id="btn-right" type="button" aria-label="向右跑">▶</button>
+      </div>
+      <div class="cluster">
+        <button class="tbtn item empty" id="btn-item" type="button" aria-label="道具栏是空的，最多存一个道具">道具<br>空</button>
+        <button class="tbtn jump" id="btn-jump" type="button" aria-label="跳">跳</button>
+      </div>
+    </div>
+
+    <div class="overlay" id="result-overlay">
+      <div class="overlay-card">
+        <h2 id="result-title">🏆 你赢啦！</h2>
+        <p id="result-detail"></p>
+        <p id="result-ready-note"></p>
+        <button class="btn" id="btn-rematch" type="button">再来一局（新地图）</button>
+        <button class="btn secondary" id="btn-result-room" type="button">回房间</button>
+        <button class="btn secondary" id="btn-result-home" type="button">回主页</button>
+      </div>
+    </div>
+
+    <div class="overlay" id="disconnect-overlay">
+      <div class="overlay-card">
+        <h2 id="disconnect-title">对方断线了</h2>
+        <p id="disconnect-detail">连接断开了，这一局没法继续。回主页重新创建房间，或者先和电脑猪练一局。</p>
+        <button class="btn" id="btn-disconnect-solo" type="button">和电脑猪练一局</button>
+        <button class="btn secondary" id="btn-disconnect-home" type="button">回主页</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+"use strict";
+/* =====================================================================
+   小香猪双人竞速 · 联机版（单文件静态页，可直接放到 GitHub Pages）
+   联机方式：PeerJS 公共信令 + WebRTC DataChannel 点对点直连，无自有后端。
+   房主是权威端：随机地图种子、双方物理模拟、道具拾取/使用、胜负判定
+   都由房主计算并同步给客人；客人本地预测自己的猪，收到快照再校正。
+   ===================================================================== */
+
+// ---------------- level / physics constants ----------------
+var VIEW_W = 760;            // logical view width; same for both players (fair elimination)
+var LEADER_ANCHOR = 0.45;    // leader sits here, rest is lookahead
+var GROUND_Y = 420;
+var START_X = 90;
+var PIG_W = 46, PIG_H = 38;
+var GRAVITY = 1600, RUN_SPEED = 282, JUMP_VEL = 668, MAX_FALL = 920;
+
+var ITEM_INFO = {
+  boost:  { emoji:"🌶️", name:"辣椒加速", label:"辣椒加速！跑得飞快", attack:false },
+  shield: { emoji:"🛡️", name:"护盾",     label:"护盾上身，挡一次捣乱", attack:false },
+  banana: { emoji:"🍌", name:"香蕉皮",   label:"香蕉皮扔给对方，滑倒啦", attack:true },
+  snail:  { emoji:"🐌", name:"蜗牛咒",   label:"蜗牛咒！对方变慢了", attack:true },
+  blast:  { emoji:"💨", name:"屁屁喷射", label:"屁屁喷射，把对方吹回去", attack:true }
+};
+var VICTIM_TEXT = {
+  banana:"🍌 踩到香蕉皮，滑倒啦！",
+  snail:"🐌 中了蜗牛咒，变慢了！",
+  blast:"💨 被屁屁喷射吹退啦！"
+};
+var PIG_LOOKS = [
+  { body:"#ffb3c6", dark:"#ff8fab", accessory:"scarf" },
+  { body:"#a8e6f0", dark:"#4cc9d8", accessory:"bow" }
+];
+
+function mulberry32(seed){
+  var a = seed >>> 0;
+  return function(){
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hedgehogX(h,t){
+  var span = h.max - h.min;
+  var cycle = (t * h.speed + h.phase * 100) % (span * 2);
+  return h.min + (cycle < span ? cycle : span * 2 - cycle);
+}
+
+/* Procedural long track from a seed — identical on both phones.
+   Jump physics: apex ~139px, same-height distance ~235px; generator stays
+   well inside (gaps ≤136, spikes ≤96, rises ≤114) so every track is passable.
+   Exactly ~4 items, up on hard-to-reach platforms, kinds shown openly. */
+function generateLevel(seed){
+  var rand = mulberry32(seed || 1);
+  var range = function(a,b){ return a + rand() * (b - a); };
+  var chance = function(p){ return rand() < p; };
+  var platforms=[], spikes=[], hedgehogs=[], muds=[], berries=[];
+  var checkpoints=[START_X];
+  var itemCandidates=[]; // tier 3=high platform, 2=low platform, 1=bridge
+
+  platforms.push({x:-80,y:GROUND_Y,w:720,ground:true});
+  berries.push({x:300,y:GROUND_Y-36},{x:384,y:GROUND_Y-36});
+
+  var cursor=640, segIndex=0;
+  while(cursor < 5900){
+    var gap=range(102,136), segStart=cursor+gap, segLen=range(430,650), segEnd=segStart+segLen;
+    if(chance(0.75)){
+      platforms.push({x:cursor+gap/2-52,y:332,w:104,ground:false});
+      berries.push({x:cursor+gap/2-30,y:292},{x:cursor+gap/2,y:264},{x:cursor+gap/2+30,y:292});
+      itemCandidates.push({x:cursor+gap/2,y:332-44,tier:1});
+    } else {
+      berries.push({x:cursor+gap/2-28,y:336},{x:cursor+gap/2+28,y:336});
+    }
+    platforms.push({x:segStart,y:GROUND_Y,w:segLen,ground:true});
+    var checkpointHere = segIndex % 3 === 2;
+    if(checkpointHere) checkpoints.push(segStart+36);
+
+    if(chance(0.85)){
+      var lowW=range(104,130);
+      var lowX=segStart+range(50,Math.max(60,segLen-lowW-190));
+      var lowY=range(306,326);
+      platforms.push({x:lowX,y:lowY,w:lowW,ground:false});
+      berries.push({x:lowX+lowW/2,y:lowY-36});
+      itemCandidates.push({x:lowX+lowW/2,y:lowY-44,tier:2});
+      if(chance(0.5)){
+        var highW=range(96,112);
+        var highX=Math.min(lowX+range(140,200),segEnd-highW-10);
+        if(highX > lowX+90){
+          var highY=lowY-range(62,82);
+          platforms.push({x:highX,y:highY,w:highW,ground:false});
+          berries.push({x:highX+highW/2,y:highY-36});
+          itemCandidates.push({x:highX+highW/2,y:highY-44,tier:3});
+        }
+      }
+    }
+
+    var placed=[];
+    var hazardCount = segLen < 480 ? 1 : (chance(0.72) ? 2 : 1);
+    var types=["spike","hedgehog","mud"].sort(function(){return rand()-0.5;});
+    for(var i=0;i<hazardCount;i++){
+      var type=types[i%types.length];
+      var w = type==="spike" ? range(66,96) : type==="mud" ? range(92,120) : range(120,150);
+      for(var attempt=0;attempt<12;attempt++){
+        var x=segStart+range(175,Math.max(195,segLen-140-w));
+        if(checkpointHere && x < segStart+190) continue;
+        var clash=false;
+        for(var j=0;j<placed.length;j++){
+          if(x < placed[j].x+placed[j].w+165 && x+w+165 > placed[j].x){ clash=true; break; }
+        }
+        if(clash) continue;
+        placed.push({x:x,w:w});
+        if(type==="spike") spikes.push({x:x,w:w});
+        else if(type==="mud") muds.push({x:x,w:w});
+        else hedgehogs.push({min:x,max:x+w,speed:range(72,98),phase:range(0,6)});
+        if(type==="spike") berries.push({x:x+w/2,y:GROUND_Y-92});
+        break;
+      }
+    }
+    if(chance(0.6)){
+      var bx=segStart+range(90,segLen-150);
+      berries.push({x:bx,y:GROUND_Y-36},{x:bx+56,y:GROUND_Y-36});
+    }
+    cursor=segEnd; segIndex++;
+  }
+
+  var finalGap=range(102,130), finalStart=cursor+finalGap;
+  platforms.push({x:cursor+finalGap/2-52,y:332,w:104,ground:false});
+  platforms.push({x:finalStart,y:GROUND_Y,w:1040,ground:true});
+  checkpoints.push(finalStart+36);
+  var finishX=finalStart+640;
+  berries.push({x:finalStart+220,y:GROUND_Y-36},{x:finalStart+330,y:GROUND_Y-36},{x:finishX-90,y:GROUND_Y-36});
+
+  var kindOrder=["boost","banana","shield","blast","snail"];
+  var kindOffset=Math.abs(seed)%kindOrder.length;
+  itemCandidates.sort(function(a,b){return a.x-b.x;});
+  var items=[], usedSpots=new Set();
+  var fracs=[0.16,0.4,0.64,0.87];
+  for(var f=0;f<fracs.length;f++){
+    var target=fracs[f]*finishX;
+    var lastX=items.length?items[items.length-1].x:-Infinity;
+    var free=itemCandidates.filter(function(c){return !usedSpots.has(c);});
+    var pool=free.filter(function(c){return c.x-lastX>=650 && Math.abs(c.x-target)<=850;});
+    if(!pool.length) pool=free.filter(function(c){return c.x-lastX>=650;});
+    if(!pool.length) pool=free.filter(function(c){return c.x>lastX+250;});
+    if(!pool.length){
+      pool=platforms.filter(function(p){return !p.ground && p.x+p.w/2>lastX+250;})
+        .map(function(p){return {x:p.x+p.w/2,y:p.y-44,tier:p.y<280?3:2};});
+    }
+    if(!pool.length) break;
+    pool.sort(function(a,b){
+      return (b.tier*300-Math.abs(b.x-target))-(a.tier*300-Math.abs(a.x-target));
+    });
+    var best=pool[0];
+    usedSpots.add(best);
+    items.push({x:best.x,y:best.y,kind:kindOrder[(kindOffset+items.length)%kindOrder.length]});
+  }
+
+  return { seed:seed, worldW:finishX+440, finishX:finishX, platforms:platforms,
+           spikes:spikes, hedgehogs:hedgehogs, muds:muds, berries:berries,
+           checkpoints:checkpoints, items:items };
+}
+
+function createRunner(){
+  return { x:START_X, y:GROUND_Y, vx:0, vy:0, facing:1, onGround:true,
+    coyote:0, jumpBuffer:0, runPhase:0, stun:0, checkpointX:START_X,
+    berries:0, taken:new Set(), heldItem:null, finished:false, squash:0,
+    boostT:0, slowT:0, shieldT:0, invulnT:0, respawns:0 };
+}
+function respawn(r){
+  r.x=r.checkpointX; r.y=GROUND_Y; r.vx=0; r.vy=0; r.stun=0.45;
+  r.respawns+=1; r.onGround=true;
+}
+function inMud(r,level){
+  if(!r.onGround || r.y < GROUND_Y-6) return false;
+  for(var i=0;i<level.muds.length;i++){
+    var m=level.muds[i];
+    if(r.x>m.x && r.x<m.x+m.w) return true;
+  }
+  return false;
+}
+/* Advance one runner. Returns "jump"|"berry"|"respawn"|"finish"|"shield-break"|null */
+function stepRunner(r,input,dt,t,level,speedScale){
+  if(speedScale===undefined) speedScale=1;
+  var event=null;
+  if(r.finished){ r.vx=0; return null; }
+  r.stun=Math.max(0,r.stun-dt);
+  r.squash=Math.max(0,r.squash-dt*5);
+  r.boostT=Math.max(0,r.boostT-dt);
+  r.slowT=Math.max(0,r.slowT-dt);
+  r.shieldT=Math.max(0,r.shieldT-dt);
+  r.invulnT=Math.max(0,r.invulnT-dt);
+  var stunned=r.stun>0;
+  var dir=stunned?0:((input.right?1:0)-(input.left?1:0));
+  var mult=speedScale;
+  if(r.boostT>0) mult*=1.52;
+  if(r.slowT>0) mult*=0.52;
+  if(inMud(r,level)) mult*=0.42;
+  var targetVx=dir*RUN_SPEED*mult;
+  var accel=r.onGround?2600:1700;
+  if(r.vx<targetVx) r.vx=Math.min(targetVx,r.vx+accel*dt);
+  else if(r.vx>targetVx) r.vx=Math.max(targetVx,r.vx-accel*dt);
+  if(dir!==0) r.facing=dir>0?1:-1;
+
+  if(input.jumpPressed && !stunned) r.jumpBuffer=0.12;
+  else r.jumpBuffer=Math.max(0,r.jumpBuffer-dt);
+  r.coyote=r.onGround?0.1:Math.max(0,r.coyote-dt);
+  if(r.jumpBuffer>0 && (r.onGround||r.coyote>0)){
+    r.vy=-JUMP_VEL; r.onGround=false; r.coyote=0; r.jumpBuffer=0; event="jump";
+  }
+  if(!input.jumpHeld && r.vy<-260) r.vy=-260; // variable jump height
+  r.vy=Math.min(MAX_FALL,r.vy+GRAVITY*dt);
+  var prevY=r.y;
+  r.x=Math.max(28,Math.min(level.worldW-40,r.x+r.vx*dt));
+  r.y+=r.vy*dt;
+
+  var wasGround=r.onGround;
+  r.onGround=false;
+  if(r.vy>=0){
+    for(var i=0;i<level.platforms.length;i++){
+      var p=level.platforms[i];
+      if(r.x+PIG_W/2-6>p.x && r.x-PIG_W/2+6<p.x+p.w){
+        if(prevY<=p.y+1 && r.y>=p.y){
+          r.y=p.y; r.vy=0; r.onGround=true;
+          if(!wasGround) r.squash=1;
+          break;
+        }
+      }
+    }
+  }
+  if(Math.abs(r.vx)>20 && r.onGround) r.runPhase+=dt*Math.abs(r.vx)*0.055;
+  for(var c=0;c<level.checkpoints.length;c++){
+    var cp=level.checkpoints[c];
+    if(r.x>=cp && cp>r.checkpointX) r.checkpointX=cp;
+  }
+  if(r.y>GROUND_Y-6 && r.y<=GROUND_Y+4 && r.invulnT<=0){
+    var hit=false;
+    for(var s=0;s<level.spikes.length;s++){
+      var sp=level.spikes[s];
+      if(r.x+14>sp.x && r.x-14<sp.x+sp.w) hit=true;
+    }
+    for(var h=0;h<level.hedgehogs.length;h++){
+      if(Math.abs(r.x-hedgehogX(level.hedgehogs[h],t))<30) hit=true;
+    }
+    if(hit){
+      if(r.shieldT>0){
+        r.shieldT=0; r.invulnT=1.2; r.vy=-430; r.onGround=false;
+        return "shield-break";
+      }
+      respawn(r); return "respawn";
+    }
+  }
+  if(r.y>GROUND_Y+180){ respawn(r); return "respawn"; }
+  for(var b=0;b<level.berries.length;b++){
+    var berry=level.berries[b];
+    if(r.taken.has(b)) continue;
+    var dx=r.x-berry.x, dy=r.y-PIG_H/2-berry.y;
+    if(dx*dx+dy*dy<34*34){ r.taken.add(b); r.berries+=1; event="berry"; }
+  }
+  if(r.x>=level.finishX){ r.finished=true; return "finish"; }
+  return event;
+}
+function touchingItemIndex(r,items,sharedTaken){
+  for(var i=0;i<items.length;i++){
+    if(sharedTaken.has(i)) continue;
+    var b=items[i];
+    var dx=r.x-b.x, dy=r.y-PIG_H/2-b.y;
+    if(dx*dx+dy*dy<34*34) return i;
+  }
+  return null;
+}
+/* Pick up into the single slot. Slot full -> item stays for later.
+   sharedTaken is shared by both pigs: first to grab it gets it. */
+function checkItemPickup(r,items,sharedTaken){
+  if(r.heldItem!==null) return null;
+  var i=touchingItemIndex(r,items,sharedTaken);
+  if(i===null) return null;
+  sharedTaken.add(i);
+  r.heldItem=items[i].kind;
+  return items[i].kind;
+}
+function applySelfItem(r,kind){
+  if(kind==="boost") r.boostT=3.2;
+  else if(kind==="shield") r.shieldT=8;
+}
+function applyAttack(r,kind){
+  if(r.shieldT>0){
+    r.shieldT=0; r.invulnT=Math.max(r.invulnT,0.8);
+    return "blocked";
+  }
+  if(kind==="banana") r.stun=Math.max(r.stun,1.4);
+  else if(kind==="snail") r.slowT=3.6;
+  else if(kind==="blast"){
+    r.vx=-340; r.vy=-370; r.onGround=false; r.stun=Math.max(r.stun,0.55);
+  }
+  return "hit";
+}
+function fxOf(r){
+  return { boost:r.boostT>0, slow:r.slowT>0, stun:r.stun>0.15, shield:r.shieldT>0 };
+}
+function fxString(r){
+  var f=fxOf(r);
+  return (f.boost?"b":"")+(f.slow?"s":"")+(f.stun?"z":"")+(f.shield?"h":"");
+}
+function fxFromString(s){
+  s=s||"";
+  return { boost:s.indexOf("b")>=0, slow:s.indexOf("s")>=0,
+           stun:s.indexOf("z")>=0, shield:s.indexOf("h")>=0 };
+}
+function cameraTargetFor(leaderX,viewW,worldW){
+  return Math.max(0,Math.min(worldW-viewW,leaderX-viewW*LEADER_ANCHOR));
+}
+/* Camera follows the leader; rightward speed capped so a boost doesn't
+   instantly throw the trailer off-screen — but dawdle and the edge eats you. */
+function advanceCamera(camX,leaderX,viewW,dt,worldW){
+  var target=cameraTargetFor(leaderX,viewW,worldW);
+  var diff=target-camX;
+  var maxStep=(diff>0?505:760)*dt;
+  var step=diff*Math.min(1,dt*7);
+  return camX+Math.max(-maxStep,Math.min(maxStep,step));
+}
+function botInput(bot,t,level){
+  var jump=false;
+  if(bot.onGround && bot.stun<=0){
+    var aheadX=bot.x+54, sameLevel=false, groundBelow=false, i, p;
+    for(i=0;i<level.platforms.length;i++){
+      p=level.platforms[i];
+      if(aheadX>p.x && aheadX<p.x+p.w && Math.abs(p.y-bot.y)<4) sameLevel=true;
+      if(p.ground && aheadX>p.x && aheadX<p.x+p.w) groundBelow=true;
+    }
+    if(!sameLevel && !groundBelow) jump=true;
+    if(bot.y>GROUND_Y-6){
+      for(i=0;i<level.spikes.length;i++){
+        var s=level.spikes[i];
+        if(s.x-bot.x>10 && s.x-bot.x<104) jump=true;
+      }
+      for(i=0;i<level.hedgehogs.length;i++){
+        var h=level.hedgehogs[i], hx=hedgehogX(h,t);
+        var win=104+Math.sin(t*1.9+h.phase+bot.respawns*1.37)*20;
+        if(hx-bot.x>18 && hx-bot.x<win) jump=true;
+      }
+      for(i=0;i<level.muds.length;i++){
+        var m=level.muds[i];
+        if(m.x-bot.x>20 && m.x-bot.x<84) jump=true;
+      }
+    }
+  }
+  return { left:false, right:true, jumpHeld:jump||bot.vy<-60, jumpPressed:jump };
+}
+// ---------------- drawing ----------------
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+function drawPig(ctx,x,feetY,facing,runPhase,airborne,look,squash,alpha,fx){
+  squash=squash||0; alpha=(alpha===undefined?1:alpha);
+  ctx.save();
+  ctx.globalAlpha=alpha;
+  if(fx && fx.boost){
+    ctx.strokeStyle="rgba(255,140,60,0.75)";
+    ctx.lineWidth=4; ctx.lineCap="round";
+    for(var i=0;i<3;i++){
+      var ly=feetY-14-i*11;
+      var len=34+((runPhase*40+i*17)%26);
+      ctx.beginPath();
+      ctx.moveTo(x-facing*30,ly);
+      ctx.lineTo(x-facing*(30+len),ly);
+      ctx.stroke();
+    }
+  }
+  ctx.translate(x,feetY);
+  ctx.scale(facing*(1+squash*0.12),1-squash*0.14);
+  var trot=airborne?0.5:Math.sin(runPhase);
+  var bob=airborne?0:Math.abs(Math.sin(runPhase))*2.5;
+  ctx.fillStyle=look.dark;
+  var legs=[[-13,trot],[11,-trot]];
+  for(var li=0;li<legs.length;li++){
+    var lift=airborne?4:Math.max(0,legs[li][1])*5;
+    roundRect(ctx,legs[li][0]-4,-11-lift,9,11,4);
+    ctx.fill();
+  }
+  ctx.strokeStyle=look.dark; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(-24,-26-bob,5,Math.PI*0.4,Math.PI*2.1); ctx.stroke();
+  ctx.fillStyle=look.body;
+  ctx.beginPath(); ctx.ellipse(-2,-22-bob,24,17,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=look.dark;
+  ctx.beginPath();
+  ctx.moveTo(8,-36-bob); ctx.lineTo(16,-46-bob); ctx.lineTo(19,-34-bob);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(20,-24-bob,8,6.5,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#c94f6d";
+  ctx.beginPath();
+  ctx.ellipse(22.5,-24-bob,1.6,2.6,0,0,Math.PI*2);
+  ctx.ellipse(17.5,-24-bob,1.6,2.6,0,0,Math.PI*2);
+  ctx.fill();
+  ctx.strokeStyle="#4a2c35"; ctx.fillStyle="#4a2c35";
+  if(fx && fx.stun){
+    ctx.lineWidth=2.2;
+    ctx.beginPath();
+    ctx.moveTo(8,-33-bob); ctx.lineTo(14,-27-bob);
+    ctx.moveTo(14,-33-bob); ctx.lineTo(8,-27-bob);
+    ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.arc(11,-30-bob,2.6,0,Math.PI*2); ctx.fill();
+  }
+  ctx.fillStyle="rgba(255,110,140,0.55)";
+  ctx.beginPath(); ctx.ellipse(6,-21-bob,4.5,3,0,0,Math.PI*2); ctx.fill();
+  if(look.accessory==="scarf"){
+    ctx.save();
+    ctx.translate(4,-17-bob);
+    ctx.rotate(0.25+Math.sin(runPhase*0.7)*0.08);
+    ctx.fillStyle="#ff8fab"; roundRect(ctx,-6,-3,15,7,3); ctx.fill();
+    ctx.fillStyle="#fff0f4"; ctx.fillRect(-2,-3,3,7); ctx.fillRect(4,-3,3,7);
+    ctx.fillStyle="#ff8fab"; roundRect(ctx,-13,2,9,13,3); ctx.fill();
+    ctx.fillStyle="#fff0f4"; ctx.fillRect(-13,7,9,3);
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.translate(13,-42-bob);
+    ctx.fillStyle="#ff5964";
+    [-1,1].forEach(function(s){
+      ctx.beginPath(); ctx.ellipse(s*6,0,6.5,4.2,s*0.5,0,Math.PI*2); ctx.fill();
+    });
+    ctx.fillStyle="#d63a47";
+    ctx.beginPath(); ctx.arc(0,0,3,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+  if(fx && fx.shield){
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    ctx.strokeStyle="rgba(90,200,250,0.9)";
+    ctx.fillStyle="rgba(140,220,255,0.18)";
+    ctx.lineWidth=3;
+    ctx.beginPath(); ctx.arc(x,feetY-22,36,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  var badge=fx?(fx.stun?"💫":fx.slow?"🐌":fx.boost?"🌶️":""):"";
+  if(badge){
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    ctx.font="20px sans-serif"; ctx.textAlign="center";
+    ctx.fillText(badge,x+26,feetY-48);
+    ctx.restore();
+  }
+}
+function drawStrawberry(ctx,x,y,t){
+  var bob=Math.sin(t*3+x*0.05)*3;
+  ctx.save(); ctx.translate(x,y+bob);
+  ctx.fillStyle="#ff5964";
+  ctx.beginPath();
+  ctx.moveTo(0,13);
+  ctx.bezierCurveTo(-11,2,-10,-8,0,-8);
+  ctx.bezierCurveTo(10,-8,11,2,0,13);
+  ctx.fill();
+  ctx.fillStyle="#57b25e";
+  [-0.7,0,0.7].forEach(function(a){
+    ctx.save(); ctx.rotate(a);
+    ctx.beginPath(); ctx.ellipse(0,-10,3.4,5.5,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+  ctx.fillStyle="rgba(255,255,255,0.85)";
+  [[-4,-2],[4,-2],[0,4],[-3,7],[3,7]].forEach(function(pt){
+    ctx.beginPath(); ctx.ellipse(pt[0],pt[1],1.1,1.7,0,0,Math.PI*2); ctx.fill();
+  });
+  ctx.restore();
+}
+function drawItemPickup(ctx,item,t){
+  var bob=Math.sin(t*2.6+item.x*0.04)*4;
+  ctx.save(); ctx.translate(item.x,item.y+bob);
+  ctx.fillStyle="rgba(255,217,61,0.35)";
+  ctx.beginPath(); ctx.arc(0,0,31+Math.sin(t*4+item.x)*3,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,0.92)";
+  ctx.strokeStyle="#ffb703"; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(0,0,22,0,Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.font="25px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText(ITEM_INFO[item.kind].emoji,0,2);
+  ctx.textBaseline="alphabetic";
+  ctx.fillStyle="rgba(255,255,255,0.95)";
+  for(var i=0;i<3;i++){
+    var a=t*2.2+(i*Math.PI*2)/3+item.x;
+    ctx.beginPath(); ctx.arc(Math.cos(a)*31,Math.sin(a)*25,2.6,0,Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawHedgehog(ctx,x,t){
+  ctx.save(); ctx.translate(x,GROUND_Y);
+  var wob=Math.sin(t*10+x)*1.5;
+  ctx.fillStyle="#8a5a3b";
+  ctx.beginPath(); ctx.ellipse(0,-13+wob*0.3,21,14,0,Math.PI,Math.PI*2); ctx.fill();
+  ctx.strokeStyle="#6e452a"; ctx.lineWidth=2.4;
+  for(var i=0;i<9;i++){
+    var a=Math.PI+(i/8)*Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a)*17,-13+Math.sin(a)*11);
+    ctx.lineTo(Math.cos(a)*24,-13+Math.sin(a)*16);
+    ctx.stroke();
+  }
+  ctx.fillStyle="#f2d5b8";
+  ctx.beginPath(); ctx.ellipse(17,-10,8,6.5,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#4a2c35";
+  ctx.beginPath();
+  ctx.arc(19,-12,1.8,0,Math.PI*2);
+  ctx.arc(24.5,-9,1.8,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+function drawCastle(ctx,castleX){
+  ctx.save(); ctx.translate(castleX,GROUND_Y);
+  ctx.fillStyle="#f6d9e0"; roundRect(ctx,0,-150,150,150,6); ctx.fill();
+  [-16,122].forEach(function(tx){
+    ctx.fillStyle="#eeb9c8"; roundRect(ctx,tx,-196,44,196,6); ctx.fill();
+    ctx.fillStyle="#ff8fab";
+    ctx.beginPath();
+    ctx.moveTo(tx-6,-196); ctx.lineTo(tx+22,-238); ctx.lineTo(tx+50,-196);
+    ctx.closePath(); ctx.fill();
+  });
+  ctx.fillStyle="#ff8fab";
+  ctx.beginPath();
+  ctx.moveTo(28,-150); ctx.lineTo(75,-206); ctx.lineTo(122,-150);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle="#8a5a3b";
+  ctx.beginPath();
+  ctx.moveTo(52,0); ctx.lineTo(52,-52);
+  ctx.arc(75,-52,23,Math.PI,0);
+  ctx.lineTo(98,0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle="#ffe9a8";
+  [[24,-112],[112,-112],[6,-160],[140,-160]].forEach(function(pt){
+    roundRect(ctx,pt[0],pt[1],14,20,7); ctx.fill();
+  });
+  ctx.restore();
+}
+/* opts: viewW,viewH,camX,camY,t,level,pigs[],myTaken,myCheckpoint,sharedTakenItems */
+function drawScene(ctx,o){
+  var viewW=o.viewW, viewH=o.viewH, camX=o.camX, camY=o.camY, t=o.t, level=o.level;
+  var sky=ctx.createLinearGradient(0,0,0,viewH);
+  sky.addColorStop(0,"#aee7ff"); sky.addColorStop(0.65,"#e3f6ff"); sky.addColorStop(1,"#fff3e2");
+  ctx.fillStyle=sky; ctx.fillRect(0,0,viewW,viewH);
+  ctx.fillStyle="rgba(255,217,61,0.3)";
+  ctx.beginPath(); ctx.arc(viewW-84,74,48,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#ffd93d";
+  ctx.beginPath(); ctx.arc(viewW-84,74,34,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,0.92)";
+  for(var i=0;i<14;i++){
+    var cx=((i*430+90-camX*0.25)%(viewW+320)+(viewW+320))%(viewW+320)-160;
+    var cy=52+(i%4)*34, s=0.8+(i%3)*0.25;
+    ctx.beginPath();
+    ctx.ellipse(cx,cy,44*s,17*s,0,0,Math.PI*2);
+    ctx.ellipse(cx-30*s,cy+6*s,30*s,13*s,0,0,Math.PI*2);
+    ctx.ellipse(cx+32*s,cy+6*s,32*s,14*s,0,0,Math.PI*2);
+    ctx.fill();
+  }
+  var hills=[[0.45,"#b8e6a8",GROUND_Y+camY+6,74],[0.65,"#93d67e",GROUND_Y+camY+10,48]];
+  hills.forEach(function(hill){
+    var par=hill[0];
+    ctx.fillStyle=hill[1];
+    ctx.beginPath(); ctx.moveTo(0,viewH);
+    for(var sx=0;sx<=viewW;sx+=24){
+      var wx=sx+camX*par;
+      var y=hill[2]-hill[3]*(0.55+0.45*Math.sin(wx*0.004+par*9));
+      ctx.lineTo(sx,y);
+    }
+    ctx.lineTo(viewW,viewH); ctx.closePath(); ctx.fill();
+  });
+
+  ctx.save();
+  ctx.translate(-camX,camY);
+  drawCastle(ctx,level.finishX+60);
+  ctx.fillStyle="rgba(74,44,53,0.16)";
+  ctx.fillRect(level.finishX-3,GROUND_Y-170,6,170);
+  for(var fi=0;fi<8;fi++){
+    ctx.fillStyle=fi%2===0?"#4a2c35":"#ffffff";
+    ctx.fillRect(level.finishX-26+(fi%4)*13,GROUND_Y-196+Math.floor(fi/4)*13,13,13);
+  }
+  ctx.fillStyle="#8a5a3b";
+  ctx.fillRect(38,GROUND_Y-128,7,128);
+  ctx.fillRect(196,GROUND_Y-128,7,128);
+  ctx.fillStyle="#ff8fab"; roundRect(ctx,34,GROUND_Y-140,176,34,10); ctx.fill();
+  ctx.fillStyle="#ffffff";
+  ctx.font="bold 20px ui-rounded,'PingFang SC',sans-serif";
+  ctx.textAlign="center";
+  ctx.fillText("出发!",122,GROUND_Y-116);
+
+  level.platforms.forEach(function(p){
+    if(p.x+p.w<camX-60 || p.x>camX+viewW+60) return;
+    if(p.ground){
+      ctx.fillStyle="#c98d5e";
+      ctx.fillRect(p.x,p.y,p.w,viewH-p.y+220);
+      ctx.fillStyle="#b87a4e";
+      for(var dx=26;dx<p.w;dx+=74){
+        ctx.beginPath();
+        ctx.ellipse(p.x+dx,p.y+44+(dx%3)*16,12,6,0,0,Math.PI*2);
+        ctx.fill();
+      }
+      ctx.fillStyle="#7ecb6f"; roundRect(ctx,p.x-2,p.y-8,p.w+4,20,9); ctx.fill();
+      ctx.fillStyle="#5fb354";
+      for(var gx=14;gx<p.w;gx+=46){
+        ctx.fillRect(p.x+gx,p.y-14,3,8);
+        ctx.fillRect(p.x+gx+6,p.y-11,3,6);
+      }
+    } else {
+      ctx.fillStyle="#a9744a"; roundRect(ctx,p.x,p.y,p.w,16,7); ctx.fill();
+      ctx.fillStyle="#7ecb6f"; roundRect(ctx,p.x-2,p.y-7,p.w+4,15,7); ctx.fill();
+    }
+  });
+
+  level.muds.forEach(function(m){
+    if(m.x+m.w<camX-60 || m.x>camX+viewW+60) return;
+    ctx.fillStyle="#8a5a3b";
+    ctx.beginPath(); ctx.ellipse(m.x+m.w/2,GROUND_Y-3,m.w/2,10,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#a9744a";
+    for(var i=0;i<4;i++){
+      var bx=m.x+14+i*(m.w/4);
+      var by=GROUND_Y-6-Math.abs(Math.sin(t*2.4+bx))*3;
+      ctx.beginPath(); ctx.arc(bx,by,4.5,0,Math.PI*2); ctx.fill();
+    }
+  });
+
+  level.checkpoints.slice(1).forEach(function(cp){
+    var passed=o.myCheckpoint>=cp;
+    ctx.fillStyle="#8a5a3b"; ctx.fillRect(cp-2,GROUND_Y-62,4,62);
+    ctx.fillStyle=passed?"#57b25e":"#c9c9c9";
+    ctx.beginPath();
+    ctx.moveTo(cp+2,GROUND_Y-62); ctx.lineTo(cp+30,GROUND_Y-52); ctx.lineTo(cp+2,GROUND_Y-42);
+    ctx.closePath(); ctx.fill();
+  });
+
+  level.spikes.forEach(function(sp){
+    if(sp.x+sp.w<camX-60 || sp.x>camX+viewW+60) return;
+    ctx.fillStyle="#9aa3ad";
+    var n=Math.round(sp.w/14);
+    for(var i=0;i<n;i++){
+      var sx=sp.x+(i*sp.w)/n;
+      ctx.beginPath();
+      ctx.moveTo(sx,GROUND_Y-4);
+      ctx.lineTo(sx+sp.w/n/2,GROUND_Y-30);
+      ctx.lineTo(sx+sp.w/n,GROUND_Y-4);
+      ctx.closePath(); ctx.fill();
+    }
+  });
+
+  level.hedgehogs.forEach(function(h){ drawHedgehog(ctx,hedgehogX(h,t),t); });
+
+  for(var bi=0;bi<level.berries.length;bi++){
+    if(!o.myTaken.has(bi)) drawStrawberry(ctx,level.berries[bi].x,level.berries[bi].y,t);
+  }
+  for(var ii=0;ii<level.items.length;ii++){
+    if(!o.sharedTakenItems.has(ii)) drawItemPickup(ctx,level.items[ii],t);
+  }
+
+  o.pigs.forEach(function(pig){
+    drawPig(ctx,pig.x,pig.y,pig.facing,pig.runPhase,pig.airborne,pig.look,pig.squash,pig.alpha,pig.fx);
+    if(pig.name){
+      ctx.font="bold 14px ui-rounded,'PingFang SC',sans-serif";
+      var w=ctx.measureText(pig.name).width+18;
+      ctx.fillStyle="rgba(255,255,255,0.88)";
+      roundRect(ctx,pig.x-w/2,pig.y-PIG_H-34,w,21,10); ctx.fill();
+      ctx.fillStyle="#4a2c35"; ctx.textAlign="center";
+      ctx.fillText(pig.name,pig.x,pig.y-PIG_H-19);
+    }
+  });
+  ctx.restore();
+}
+// ---------------- tiny helpers / DOM ----------------
+function $(id){ return document.getElementById(id); }
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+function fmtTime(ms){
+  if(ms===null||ms===undefined) return "没跑完";
+  return (ms/1000).toFixed(1)+" 秒";
+}
+function myName(){
+  var v=($("name-input").value||"").trim().slice(0,8);
+  return v||"小香猪";
+}
+var screen="home";
+function showScreen(name){
+  screen=name;
+  ["home","room","race"].forEach(function(s){
+    $("screen-"+s).classList.toggle("active",s===name);
+  });
+  if(name==="race"){ layoutStage(); }
+  window.scrollTo(0,0);
+}
+var toastTimer=null;
+function showToast(text){
+  $("toast-text").textContent=text;
+  $("toast").style.display="flex";
+  if(toastTimer) clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){ $("toast").style.display="none"; },2100);
+}
+function setStatus(id,text,kind){
+  var el=$(id);
+  if(!text){ el.className="status"; el.textContent=""; return; }
+  el.className="status show"+(kind?" "+kind:"");
+  el.textContent=text;
+}
+
+// ---------------- sound ----------------
+var audioCtx=null, soundOn=true;
+function ensureAudio(){
+  if(!audioCtx){
+    try{ audioCtx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ audioCtx=null; }
+  }
+  if(audioCtx && audioCtx.state==="suspended") audioCtx.resume();
+}
+function beep(freq,dur,type,delay,vol){
+  if(!soundOn || !audioCtx) return;
+  try{
+    var t0=audioCtx.currentTime+(delay||0);
+    var osc=audioCtx.createOscillator(), g=audioCtx.createGain();
+    osc.type=type||"sine"; osc.frequency.value=freq;
+    g.gain.setValueAtTime(vol||0.12,t0);
+    g.gain.exponentialRampToValueAtTime(0.001,t0+dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(t0); osc.stop(t0+dur+0.02);
+  }catch(e){}
+}
+var sfx={
+  jump:function(){ beep(520,0.12,"sine",0,0.08); beep(780,0.1,"sine",0.05,0.06); },
+  berry:function(){ beep(988,0.09,"triangle",0,0.1); beep(1319,0.12,"triangle",0.06,0.09); },
+  item:function(){ [659,880,1175].forEach(function(f,i){ beep(f,0.12,"triangle",i*0.07,0.11); }); },
+  hit:function(){ beep(220,0.2,"sawtooth",0,0.07); beep(165,0.24,"sawtooth",0.08,0.07); },
+  shield:function(){ beep(1047,0.14,"triangle",0,0.11); beep(784,0.16,"triangle",0.08,0.09); },
+  respawn:function(){ beep(392,0.14,"sine",0,0.09); beep(294,0.18,"sine",0.09,0.09); },
+  count:function(){ beep(440,0.14,"square",0,0.06); },
+  go:function(){ beep(880,0.3,"square",0,0.08); },
+  win:function(){ [523,659,784,1046].forEach(function(f,i){ beep(f,0.18,"triangle",i*0.12,0.12); }); },
+  lose:function(){ [392,330,262].forEach(function(f,i){ beep(f,0.22,"triangle",i*0.16,0.1); }); }
+};
+function buzz(ms){ try{ if(navigator.vibrate) navigator.vibrate(ms); }catch(e){} }
+
+// ---------------- input ----------------
+var input={ left:false,right:false,jumpHeld:false,jumpQueued:false,useQueued:false,
+            jumpSeq:0,useSeq:0 };
+function pressJump(){
+  ensureAudio();
+  if(!input.jumpHeld){ input.jumpQueued=true; input.jumpSeq++; sendInputSoon(); }
+  input.jumpHeld=true;
+}
+function releaseJump(){ input.jumpHeld=false; sendInputSoon(); }
+function pressUse(){
+  ensureAudio();
+  input.useQueued=true; input.useSeq++; sendInputSoon();
+}
+function bindHold(el,on,off){
+  el.addEventListener("pointerdown",function(e){
+    e.preventDefault();
+    try{ el.setPointerCapture(e.pointerId); }catch(err){}
+    on();
+  });
+  ["pointerup","pointercancel","lostpointercapture"].forEach(function(ev){
+    el.addEventListener(ev,function(e){ e.preventDefault(); off(); });
+  });
+  el.addEventListener("contextmenu",function(e){ e.preventDefault(); });
+}
+bindHold($("btn-left"),
+  function(){ ensureAudio(); input.left=true; sendInputSoon(); },
+  function(){ input.left=false; sendInputSoon(); });
+bindHold($("btn-right"),
+  function(){ ensureAudio(); input.right=true; sendInputSoon(); },
+  function(){ input.right=false; sendInputSoon(); });
+bindHold($("btn-jump"),pressJump,releaseJump);
+$("btn-item").addEventListener("pointerdown",function(e){ e.preventDefault(); pressUse(); });
+$("btn-item").addEventListener("contextmenu",function(e){ e.preventDefault(); });
+
+window.addEventListener("keydown",function(e){
+  if(screen!=="race") return;
+  if(e.repeat) return;
+  var k=e.key;
+  if(k==="ArrowLeft"||k==="a"||k==="A"){ input.left=true; sendInputSoon(); }
+  else if(k==="ArrowRight"||k==="d"||k==="D"){ input.right=true; sendInputSoon(); }
+  else if(k==="ArrowUp"||k==="w"||k==="W"||k===" "){ pressJump(); e.preventDefault(); }
+  else if(k==="e"||k==="E"||k==="x"||k==="X"||k==="Shift"){ pressUse(); }
+});
+window.addEventListener("keyup",function(e){
+  var k=e.key;
+  if(k==="ArrowLeft"||k==="a"||k==="A"){ input.left=false; sendInputSoon(); }
+  else if(k==="ArrowRight"||k==="d"||k==="D"){ input.right=false; sendInputSoon(); }
+  else if(k==="ArrowUp"||k==="w"||k==="W"||k===" "){ releaseJump(); }
+});
+window.addEventListener("blur",function(){
+  input.left=false; input.right=false; input.jumpHeld=false; sendInputSoon();
+});
+
+// ---------------- stage layout (forced landscape) ----------------
+var stage=$("stage"), canvas=$("game-canvas"), ctx=canvas.getContext("2d");
+function isPortrait(){ return window.innerHeight>window.innerWidth; }
+function layoutStage(){
+  var w=window.innerWidth, h=window.innerHeight;
+  if(h>w){
+    // Portrait viewport: lay the stage out landscape-sized and rotate it,
+    // so turning the phone sideways shows an upright full-screen game
+    // even where the page itself cannot rotate (e.g. iPhone Safari).
+    stage.style.width=h+"px"; stage.style.height=w+"px";
+    stage.style.transform="rotate(90deg) translateY(-100%)";
+    stage.style.transformOrigin="top left";
+  } else {
+    stage.style.width=w+"px"; stage.style.height=h+"px";
+    stage.style.transform="none";
+  }
+  var sw=stage.clientWidth, sh=stage.clientHeight;
+  if(sw>0 && sh>0){
+    var dpr=Math.min(2,window.devicePixelRatio||1);
+    canvas.width=Math.round(sw*dpr);
+    canvas.height=Math.round(sh*dpr);
+  }
+  $("btn-fullscreen").style.display=isPortrait()?"":"none";
+  updateRotateHint();
+}
+window.addEventListener("resize",function(){ if(screen==="race") layoutStage(); });
+window.addEventListener("orientationchange",function(){
+  setTimeout(function(){ if(screen==="race") layoutStage(); },120);
+});
+if(window.visualViewport){
+  window.visualViewport.addEventListener("resize",function(){
+    if(screen==="race") layoutStage();
+  });
+}
+var rotateHintUntil=0;
+function updateRotateHint(){
+  var show=screen==="race" && isPortrait() && performance.now()<rotateHintUntil;
+  $("rotate-hint").style.display=show?"flex":"none";
+}
+$("btn-fullscreen").addEventListener("click",function(){
+  ensureAudio();
+  var done=function(){ setTimeout(layoutStage,150); };
+  try{
+    var p=document.documentElement.requestFullscreen &&
+          document.documentElement.requestFullscreen();
+    if(p && p.then) p.then(done).catch(done); else done();
+  }catch(e){ done(); }
+  try{
+    if(screen.orientation && screen.orientation.lock){
+      var q=screen.orientation.lock("landscape");
+      if(q && q.catch) q.catch(function(){});
+    }
+  }catch(e){}
+});
+$("btn-sound").addEventListener("click",function(){
+  soundOn=!soundOn;
+  $("btn-sound").textContent=soundOn?"🔊":"🔇";
+  if(soundOn){ ensureAudio(); sfx.berry(); }
+});
+
+// ---------------- race state ----------------
+/* race = {
+     mode:"solo"|"host"|"guest", level, me, opp (runners; for guest, me is the
+     locally predicted pig and opp is rebuilt from snapshots),
+     mySlot:1|2, oppName, startAt, done, camX, sharedItems:Set,
+     offMe, offOpp, botUseAt, counted, fullSlotToastAt,
+     oppSnapPrev, oppSnapCur, oppBerries, oppHeld, authRaceMs, authAt,
+     paused, lastSnapSentAt, resultShown
+   } */
+var race=null;
+var soloWins={me:0,opp:0};
+var guestInputState={ left:false,right:false,jumpHeld:false,jumpQueued:0,useQueued:0 };
+var lastGuestInputAt=0;
+
+function initRace(mode,seed,mySlot,oppName,startDelayMs){
+  race={
+    mode:mode, level:generateLevel(seed), me:createRunner(), opp:createRunner(),
+    mySlot:mySlot, oppName:oppName,
+    startAt:performance.now()+startDelayMs, simMs:0, done:false, camX:0,
+    sharedItems:new Set(), offMe:0, offOpp:0, botUseAt:Infinity,
+    counted:4, fullSlotToastAt:0,
+    oppSnapPrev:null, oppSnapCur:null, oppBerries:0, oppHeld:null,
+    authRaceMs:0, authAt:0, paused:false, lastSnapSentAt:0,
+    danger:false, raceMsShown:0
+  };
+  input.left=false; input.right=false; input.jumpHeld=false;
+  input.jumpQueued=false; input.useQueued=false;
+  guestInputState={ left:false,right:false,jumpHeld:false,jumpQueued:0,useQueued:0 };
+  lastGuestInputAt=performance.now();
+  $("result-overlay").classList.remove("show");
+  $("disconnect-overlay").classList.remove("show");
+  $("paused-banner").style.display="none";
+  rotateHintUntil=performance.now()+4200;
+  showScreen("race");
+  updateItemButton();
+  updateHud(true);
+}
+function startSolo(){
+  ensureAudio();
+  destroyNet();
+  var seed=Math.floor(Math.random()*2000000000)+1;
+  initRace("solo",seed,1,"电脑猪",3000);
+}
+
+/* ---- item events: one place turns them into toasts/sounds for "me".
+   who is "me" or "opp" from this screen's point of view. ---- */
+function handleItemEvent(ev){
+  var info=ITEM_INFO[ev.item];
+  if(!info) return;
+  if(ev.k==="pickup"){
+    if(ev.who==="me"){
+      sfx.item();
+      showToast("捡到 "+info.emoji+" "+info.name+"，存好啦，点道具按钮用");
+    } else {
+      showToast("对方捡到了 "+info.emoji+" "+info.name+"，小心它存着用");
+    }
+  } else if(ev.k==="use"){
+    if(ev.who==="me"){
+      sfx.item();
+      if(info.attack && ev.result==="blocked") showToast("🛡️ 对方的护盾挡住了你的"+info.name+"！");
+      else showToast(info.emoji+" "+info.label);
+    } else {
+      if(info.attack){
+        if(ev.result==="blocked"){ sfx.shield(); showToast("🛡️ 护盾挡住了对方的捣乱！"); }
+        else { sfx.hit(); buzz(70); showToast(VICTIM_TEXT[ev.item]||"被对方捣乱啦！"); }
+      } else {
+        showToast("对方用了 "+info.emoji+" "+info.name);
+      }
+    }
+  } else if(ev.k==="shieldbreak"){
+    if(ev.who==="me"){ sfx.shield(); showToast("🛡️ 护盾碎了，帮你挡下一次！"); }
+  }
+}
+
+/* Authoritative item use (solo + host). Returns event or null. */
+function useHeldItem(user,victim,who){
+  var kind=user.heldItem;
+  if(kind===null) return null;
+  user.heldItem=null;
+  var info=ITEM_INFO[kind];
+  var result=null;
+  if(info.attack) result=applyAttack(victim,kind);
+  else applySelfItem(user,kind);
+  return { k:"use", who:who, item:kind, result:result };
+}
+
+function finishAuthoritative(winnerWho,reason,raceMs){
+  // winnerWho: "me" | "opp" from the simulating screen (solo/host)
+  if(!race || race.done) return;
+  race.done=true;
+  var events=[];
+  if(race.mode==="host"){
+    var winnerRole=winnerWho==="me"?"host":"guest";
+    if(winnerRole==="host") net.winsHost++; else net.winsGuest++;
+    net.myReady=false; net.oppReady=false;
+    sendNet({ t:"result", winner:winnerRole, reason:reason, raceMs:Math.round(raceMs),
+              hostBerries:race.me.berries, guestBerries:race.opp.berries,
+              winsHost:net.winsHost, winsGuest:net.winsGuest });
+    sendSnapshot(events,true);
+    showResult(winnerWho==="me",reason,raceMs,race.me.berries,race.opp.berries);
+  } else { // solo
+    if(winnerWho==="me") soloWins.me++; else soloWins.opp++;
+    showResult(winnerWho==="me",reason,raceMs,race.me.berries,race.opp.berries);
+  }
+  if(winnerWho==="me") sfx.win(); else sfx.lose();
+}
+
+function showResult(iWon,reason,raceMs,myBerries,oppBerries){
+  var oppLabel=race.mode==="solo"?"电脑猪":race.oppName;
+  var title;
+  if(iWon){
+    title=reason==="left_behind"?"🏆 对方被镜头甩下啦！":
+          reason==="disconnect"?"🏆 对方断线，你赢啦！":"🏆 你赢啦！先到城堡！";
+  } else {
+    title=reason==="left_behind"?"你被镜头甩下啦 😵":
+          reason==="disconnect"?"连接断开了":"对方先到城堡啦";
+  }
+  $("result-title").textContent=title;
+  var myMs=iWon?raceMs:null, oppMs=iWon?null:raceMs;
+  var winsText="";
+  if(race.mode==="solo") winsText=" · 胜场 你 "+soloWins.me+" : "+soloWins.opp+" 电脑猪";
+  else{
+    var myWins=net.role==="host"?net.winsHost:net.winsGuest;
+    var oppWins=net.role==="host"?net.winsGuest:net.winsHost;
+    winsText=" · 胜场 你 "+myWins+" : "+oppWins+" 对方";
+  }
+  $("result-detail").textContent=
+    "你 "+fmtTime(myMs)+" · 🍓"+myBerries+"　vs　"+oppLabel+" "+fmtTime(oppMs)+" · 🍓"+oppBerries+winsText;
+  $("result-ready-note").textContent="";
+  $("btn-rematch").disabled=false;
+  $("btn-rematch").textContent=race.mode==="solo"?"再来一局（新地图）":"再来一局，我准备好了";
+  $("btn-result-room").style.display=race.mode==="solo"?"none":"";
+  $("result-overlay").classList.add("show");
+  updateResultReadyNote();
+}
+function updateResultReadyNote(){
+  if(!race || race.mode==="solo") return;
+  if(!$("result-overlay").classList.contains("show")) return;
+  var note="";
+  if(net.myReady && !net.oppReady) note="你已准备，等对方也点「再来一局」就开跑…";
+  else if(!net.myReady && net.oppReady) note="对方已经准备好了，就等你啦！";
+  else if(net.myReady && net.oppReady) note="两个人都准备好了，马上开跑！";
+  $("result-ready-note").textContent=note;
+  if(net.myReady) $("btn-rematch").textContent="已准备 ✓（点一下取消）";
+  else $("btn-rematch").textContent="再来一局，我准备好了";
+}
+// ---------------- race simulation + rendering ----------------
+function runnerSnapshot(r){
+  return { x:Math.round(r.x*10)/10, y:Math.round(r.y*10)/10,
+           vx:Math.round(r.vx), vy:Math.round(r.vy), f:r.facing,
+           ph:Math.round(r.runPhase*100)/100, air:!r.onGround,
+           sq:Math.round(r.squash*100)/100, b:r.berries, held:r.heldItem,
+           fx:fxString(r), boostT:r.boostT, slowT:r.slowT, stun:r.stun,
+           shieldT:r.shieldT, cp:r.checkpointX, fin:r.finished };
+}
+function sendSnapshot(events,force){
+  if(!race || race.mode!=="host") return;
+  var now=performance.now();
+  if(!force && now-race.lastSnapSentAt<33) return;
+  race.lastSnapSentAt=now;
+  var itemsMask=0;
+  race.sharedItems.forEach(function(i){ itemsMask|=(1<<i); });
+  sendNet({
+    t:"snap",
+    raceMs:race.simMs>0?Math.round(race.simMs):Math.round(now-race.startAt),
+    paused:race.paused,
+    host:runnerSnapshot(race.me), guest:runnerSnapshot(race.opp),
+    guestTaken:Array.from(race.opp.taken), itemsMask:itemsMask,
+    events:events||[]
+  });
+}
+
+function stepAuthoritative(now,dt,raceMs){
+  var lv=race.level, t=Math.max(0,raceMs/1000);
+  var events=[];
+  var steps=clamp(Math.round(dt/(1/60)),1,6);
+  var sub=dt/steps;
+  for(var i=0;i<steps;i++){
+    var myEvent=stepRunner(race.me,{
+      left:input.left,right:input.right,jumpHeld:input.jumpHeld,
+      jumpPressed:i===0&&input.jumpQueued
+    },sub,t,lv);
+    if(myEvent==="jump") sfx.jump();
+    else if(myEvent==="berry") sfx.berry();
+    else if(myEvent==="respawn"){ sfx.respawn(); buzz(50); }
+    else if(myEvent==="shield-break") events.push({k:"shieldbreak",who:"me"});
+
+    var oppIn;
+    if(race.mode==="solo"){
+      var gap=race.me.x-race.opp.x;
+      var scale=0.98+clamp(gap/3200,-0.05,0.09); // mild rubber-banding
+      oppIn=botInput(race.opp,t,lv);
+      var botEvent=stepRunner(race.opp,oppIn,sub,t,lv,scale);
+      if(botEvent==="shield-break") events.push({k:"shieldbreak",who:"opp"});
+    } else { // host: opponent driven by the guest's streamed input
+      oppIn={ left:guestInputState.left,right:guestInputState.right,
+              jumpHeld:guestInputState.jumpHeld,
+              jumpPressed:i===0&&guestInputState.jumpQueued>0 };
+      if(i===0&&guestInputState.jumpQueued>0) guestInputState.jumpQueued--;
+      var guestEvent=stepRunner(race.opp,oppIn,sub,t,lv);
+      if(guestEvent==="shield-break") events.push({k:"shieldbreak",who:"opp"});
+      else if(guestEvent==="respawn") events.push({k:"respawn",who:"opp"});
+      else if(guestEvent==="berry") events.push({k:"berry",who:"opp"});
+      else if(guestEvent==="jump") events.push({k:"jump",who:"opp"});
+    }
+  }
+  input.jumpQueued=false;
+
+  // Pickups: shared pool, one slot each, manual use only.
+  var pickedMe=checkItemPickup(race.me,lv.items,race.sharedItems);
+  if(pickedMe!==null) events.push({k:"pickup",who:"me",item:pickedMe});
+  else if(race.me.heldItem!==null &&
+          touchingItemIndex(race.me,lv.items,race.sharedItems)!==null &&
+          now-race.fullSlotToastAt>2600){
+    race.fullSlotToastAt=now;
+    showToast("已经存了一个道具啦，先用掉才能再捡");
+  }
+  var pickedOpp=checkItemPickup(race.opp,lv.items,race.sharedItems);
+  if(pickedOpp!==null){
+    events.push({k:"pickup",who:"opp",item:pickedOpp});
+    if(race.mode==="solo") race.botUseAt=t+2+Math.random()*2.5;
+  }
+
+  // Manual item use.
+  if(input.useQueued){
+    input.useQueued=false;
+    var evMe=useHeldItem(race.me,race.opp,"me");
+    if(evMe) events.push(evMe);
+  }
+  if(race.mode==="solo"){
+    if(race.opp.heldItem!==null && t>=race.botUseAt){
+      race.botUseAt=Infinity;
+      var evBot=useHeldItem(race.opp,race.me,"opp");
+      if(evBot) events.push(evBot);
+    }
+  } else {
+    while(guestInputState.useQueued>0){
+      guestInputState.useQueued--;
+      var evGuest=useHeldItem(race.opp,race.me,"opp");
+      if(evGuest) events.push(evGuest);
+    }
+  }
+
+  events.forEach(handleItemEvent);
+  updateItemButton();
+  return events;
+}
+
+function stepGuestPrediction(now,dt,raceMs){
+  var lv=race.level, t=Math.max(0,raceMs/1000);
+  var steps=clamp(Math.round(dt/(1/60)),1,6);
+  var sub=dt/steps;
+  for(var i=0;i<steps;i++){
+    var ev=stepRunner(race.me,{
+      left:input.left,right:input.right,jumpHeld:input.jumpHeld,
+      jumpPressed:i===0&&input.jumpQueued
+    },sub,t,lv);
+    if(ev==="jump") sfx.jump();
+    else if(ev==="berry") sfx.berry();
+    else if(ev==="respawn"){ sfx.respawn(); buzz(50); }
+    // finish/shield-break are confirmed by the host snapshot, not locally
+  }
+  input.jumpQueued=false;
+  input.useQueued=false; // already streamed to the host via useSeq
+}
+/* Opponent position for the guest: interpolate/extrapolate host snapshots. */
+function oppView(now){
+  var cur=race.oppSnapCur, prev=race.oppSnapPrev;
+  if(!cur) return { x:START_X,y:GROUND_Y,facing:1,runPhase:0,airborne:false,fx:"",squash:0 };
+  var age=(now-cur.at)/1000;
+  var x=cur.s.x, y=cur.s.y;
+  if(prev && cur.at>prev.at){
+    var span=(cur.at-prev.at)/1000;
+    var vx=(cur.s.x-prev.s.x)/span, vy=(cur.s.y-prev.s.y)/span;
+    var ext=clamp(age,0,0.12);
+    x+=vx*ext; y+=vy*ext;
+  } else {
+    x+=cur.s.vx*clamp(age,0,0.12);
+  }
+  return { x:x,y:y,facing:cur.s.f,runPhase:cur.s.ph+age*8,airborne:cur.s.air,
+           fx:cur.s.fx,squash:cur.s.sq };
+}
+
+function paintRace(now,raceMs){
+  if(canvas.width===0||canvas.height===0) layoutStage();
+  var viewW=VIEW_W;
+  var scale=canvas.width/viewW;
+  var viewH=canvas.height/scale;
+  ctx.setTransform(scale,0,0,scale,0,0);
+  var t=Math.max(0,raceMs/1000);
+  var myLook=PIG_LOOKS[race.mySlot-1];
+  var oppLook=PIG_LOOKS[race.mySlot===1?1:0];
+  var opp;
+  if(race.mode==="guest"){
+    var v=oppView(now);
+    opp={ x:v.x,y:v.y,facing:v.facing,runPhase:v.runPhase,airborne:v.airborne,
+          look:oppLook,name:race.oppName,squash:v.squash,alpha:0.92,fx:fxFromString(v.fx) };
+  } else {
+    opp={ x:race.opp.x,y:race.opp.y,facing:race.opp.facing,runPhase:race.opp.runPhase,
+          airborne:!race.opp.onGround,look:oppLook,name:race.oppName,
+          squash:race.opp.squash,alpha:0.92,fx:fxOf(race.opp) };
+  }
+  // Nudge opponent sideways visually when overlapping so both stay visible.
+  if(Math.abs(opp.x-race.me.x)<46 && Math.abs(opp.y-race.me.y)<30) opp.x=race.me.x+48;
+  drawScene(ctx,{
+    viewW:viewW,viewH:viewH,camX:race.camX,
+    camY:viewH*0.82-GROUND_Y,t:t,level:race.level,
+    pigs:[opp,{
+      x:race.me.x,y:race.me.y,facing:race.me.facing,runPhase:race.me.runPhase,
+      airborne:!race.me.onGround,look:myLook,name:myName(),
+      squash:race.me.squash,alpha:1,fx:fxOf(race.me)
+    }],
+    myTaken:race.me.taken,myCheckpoint:race.me.checkpointX,
+    sharedTakenItems:race.sharedItems
+  });
+}
+
+var lastHudAt=0, lastHeldShown="__init__";
+function updateItemButton(){
+  if(!race) return;
+  var held=race.me.heldItem;
+  if(held===lastHeldShown) return;
+  lastHeldShown=held;
+  var btn=$("btn-item");
+  if(held){
+    var info=ITEM_INFO[held];
+    btn.className="tbtn item";
+    btn.innerHTML='<span class="emo">'+info.emoji+'</span><span class="cap">点我用</span>';
+    btn.setAttribute("aria-label","使用道具："+info.name);
+  } else {
+    btn.className="tbtn item empty";
+    btn.innerHTML="道具<br>空";
+    btn.setAttribute("aria-label","道具栏是空的，最多存一个道具");
+  }
+}
+function fxBadges(r){
+  var f=fxOf(r), out="";
+  if(f.boost) out+="🌶️";
+  if(f.shield) out+="🛡️";
+  if(f.slow) out+="🐌";
+  if(f.stun) out+="💫";
+  return out;
+}
+function updateHud(force){
+  if(!race) return;
+  var now=performance.now();
+  if(!force && now-lastHudAt<100) return;
+  lastHudAt=now;
+  var oppX=race.mode==="guest"?(race.oppSnapCur?race.oppSnapCur.s.x:START_X):race.opp.x;
+  var oppBerries=race.mode==="guest"?race.oppBerries:race.opp.berries;
+  var oppHeld=race.mode==="guest"?race.oppHeld:race.opp.heldItem;
+  $("hud-berries").textContent="🍓 你 "+race.me.berries+" · 对手 "+oppBerries+
+    (fxBadges(race.me)?" "+fxBadges(race.me):"")+
+    (oppHeld?" · 对方存着"+ITEM_INFO[oppHeld].emoji:"");
+  var gap=race.me.x-oppX;
+  var gapText=gap>24?"领先 "+Math.max(1,Math.round(gap/40))+" 米":
+              gap<-24?"落后 "+Math.max(1,Math.round(-gap/40))+" 米":"并排冲刺！";
+  var pingText=(race.mode!=="solo"&&net.rtt!==null)?" · 延迟 "+Math.round(net.rtt)+"ms":"";
+  $("hud-mid").textContent=gapText+" · "+(Math.max(0,race.raceMsShown)/1000).toFixed(1)+" 秒"+pingText;
+  var finishX=race.level.finishX;
+  $("prog-me").style.left=clamp(race.me.x/finishX*100,0,100)+"%";
+  $("prog-opp").style.left=clamp(oppX/finishX*100,0,100)+"%";
+  $("prog-me").style.background=PIG_LOOKS[race.mySlot-1].dark;
+  $("prog-opp").style.background=PIG_LOOKS[race.mySlot===1?1:0].dark;
+  $("danger-banner").style.display=race.danger&&!race.done?"flex":"none";
+  $("danger-edge").style.display=race.danger&&!race.done?"block":"none";
+  updateItemButton();
+}
+
+function stepRace(now,dt){
+  var wallMs=now-race.startAt;
+  // Host pauses the authoritative race if the guest's input stream stalls,
+  // instead of letting the camera eliminate a pig whose network hiccuped.
+  if(race.mode==="host" && !race.done && wallMs>0){
+    var stalled=now-lastGuestInputAt>2500;
+    if(stalled){
+      race.paused=true;
+      race.startAt+=dt*1000;
+      $("paused-text").textContent="对方网络卡住了，暂停等一下…";
+      $("paused-banner").style.display="flex";
+      sendSnapshot([],false);
+      paintRace(now,race.simMs);
+      race.raceMsShown=race.simMs;
+      updateHud(false);
+      return;
+    } else if(race.paused){
+      race.paused=false;
+      $("paused-banner").style.display="none";
+      showToast("对方回来了，继续跑！");
+    }
+  }
+  if(race.mode==="guest"){
+    var snapStale=race.authAt>0 && now-race.authAt>3000 && !race.done && wallMs>0;
+    if(race.paused){
+      $("paused-text").textContent="网络卡住了，房主暂停了比赛，等一下…";
+      $("paused-banner").style.display="flex";
+    } else if(snapStale){
+      $("paused-text").textContent="连接好像卡住了，正在等房主…";
+      $("paused-banner").style.display="flex";
+    } else {
+      $("paused-banner").style.display="none";
+    }
+  }
+
+  // Race clock: simulated time on the authoritative side (so frame drops
+  // or a backgrounded tab don't inflate times or desync hedgehogs), and
+  // the host's clock on the guest side. Countdown uses wall time.
+  if(race.mode!=="guest" && wallMs>=0 && !race.done && !race.paused){
+    race.simMs+=dt*1000;
+  }
+  var clockMs;
+  if(race.mode==="guest"){
+    clockMs=race.authAt>0
+      ? race.authRaceMs+(race.paused?0:(now-race.authAt))
+      : wallMs;
+  } else {
+    clockMs=wallMs<0?wallMs:race.simMs;
+  }
+
+  // Countdown beeps + overlay.
+  var cd=Math.ceil(-wallMs/1000);
+  if(wallMs<0 && cd<race.counted && cd>=1){ race.counted=cd; sfx.count(); }
+  if(wallMs>=0 && race.counted>0){ race.counted=0; sfx.go(); }
+  var cdEl=$("countdown");
+  if(wallMs<0){
+    cdEl.style.display="flex";
+    $("countdown-text").textContent=String(clamp(cd,1,3));
+  } else if(wallMs<700 && !race.done){
+    cdEl.style.display="flex";
+    $("countdown-text").textContent="跑！";
+  } else {
+    cdEl.style.display="none";
+  }
+
+  var events=[];
+  if(wallMs>=0 && !race.done){
+    if(race.mode==="guest"){
+      if(!race.paused) stepGuestPrediction(now,dt,clockMs);
+    } else {
+      events=stepAuthoritative(now,dt,clockMs);
+    }
+  } else {
+    input.jumpQueued=false; input.useQueued=false;
+    if(race.mode==="host"){ guestInputState.jumpQueued=0; guestInputState.useQueued=0; }
+  }
+
+  // Camera follows whoever is in front.
+  var oppX=race.mode==="guest"?oppView(now).x:race.opp.x;
+  var leaderX=Math.max(race.me.x,oppX);
+  race.camX=advanceCamera(race.camX,leaderX,VIEW_W,dt,race.level.worldW);
+  race.danger=clockMs>1500 && !race.done && (race.me.x-race.camX<140);
+
+  // Win / elimination — authoritative modes only; guest waits for host result.
+  if(race.mode!=="guest" && wallMs>=0 && !race.done){
+    if(race.me.finished || race.opp.finished){
+      var winner=(race.me.finished&&race.opp.finished)
+        ? (race.me.x>=race.opp.x?"me":"opp")
+        : (race.me.finished?"me":"opp");
+      finishAuthoritative(winner,"finish",clockMs);
+    } else if(clockMs>1500){
+      race.offMe=race.me.x<race.camX-36?race.offMe+dt:Math.max(0,race.offMe-dt*2);
+      race.offOpp=race.opp.x<race.camX-36?race.offOpp+dt:Math.max(0,race.offOpp-dt*2);
+      if(race.offMe>0.9 || race.offOpp>0.9){
+        finishAuthoritative(race.offOpp>0.9?"me":"opp","left_behind",clockMs);
+      }
+    }
+  }
+
+  if(race.mode==="host" && wallMs>-3600) sendSnapshot(events,false);
+  race.raceMsShown=clockMs;
+  paintRace(now,clockMs);
+  updateHud(false);
+  updateRotateHint();
+}
+// ---------------- networking (PeerJS + WebRTC) ----------------
+var PEER_PREFIX="xxz-pig-race-v1-";
+var CODE_ALPHABET="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+var net={
+  role:null, peer:null, conn:null, code:"", oppName:"",
+  myReady:false, oppReady:false, winsHost:0, winsGuest:0,
+  rtt:null, token:0, phase:"room", intentionalClose:false,
+  lastJumpSeq:0, lastUseSeq:0, welcomed:false
+};
+var lastInputSentAt=0;
+
+var peerJsPromise=null;
+function loadPeerJs(){
+  if(window.Peer) return Promise.resolve(window.Peer);
+  if(peerJsPromise) return peerJsPromise;
+  var urls=[
+    "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js",
+    "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js",
+    "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"
+  ];
+  // Load from several CDNs in parallel; whichever answers first wins.
+  // (One CDN may be slow or blocked on some networks, e.g. campus Wi-Fi.)
+  peerJsPromise=new Promise(function(resolve,reject){
+    var settled=false, failures=0;
+    var timer=setTimeout(function(){
+      if(settled) return; settled=true; peerJsPromise=null;
+      reject(new Error("peerjs-load-timeout"));
+    },12000);
+    urls.forEach(function(url){
+      var script=document.createElement("script");
+      script.onload=function(){
+        if(settled) return;
+        if(window.Peer){ settled=true; clearTimeout(timer); resolve(window.Peer); }
+        else if(++failures>=urls.length){
+          settled=true; clearTimeout(timer); peerJsPromise=null;
+          reject(new Error("peerjs-load-failed"));
+        }
+      };
+      script.onerror=function(){
+        if(settled) return;
+        if(++failures>=urls.length){
+          settled=true; clearTimeout(timer); peerJsPromise=null;
+          reject(new Error("peerjs-load-failed"));
+        }
+      };
+      script.src=url;
+      document.head.appendChild(script);
+    });
+  });
+  return peerJsPromise;
+}
+function makeRoomCode(){
+  var out="";
+  for(var i=0;i<6;i++) out+=CODE_ALPHABET[Math.floor(Math.random()*CODE_ALPHABET.length)];
+  return out;
+}
+function inviteLink(){
+  try{
+    var url=new URL(window.location.href);
+    url.search="?room="+net.code;
+    url.hash="";
+    return url.toString();
+  }catch(e){
+    return window.location.href.split("?")[0].split("#")[0]+"?room="+net.code;
+  }
+}
+function copyText(text,okMsg,statusId){
+  function done(){ setStatus(statusId,okMsg,"ok"); }
+  function fallback(){
+    var ta=document.createElement("textarea");
+    ta.value=text; ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    try{ document.execCommand("copy"); done(); }
+    catch(e){ setStatus(statusId,"复制没成功，长按上面的链接手动复制吧。","err"); }
+    document.body.removeChild(ta);
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
+  } else fallback();
+}
+function friendlyError(err,context){
+  var type=err&&err.type?err.type:"";
+  if(type==="peer-unavailable")
+    return "找不到这个房间：房间号可能输错了，或者创建房间的朋友已经关掉页面了。确认一下再试。";
+  if(type==="network"||type==="server-error"||type==="socket-error"||type==="socket-closed")
+    return "联机服务连不上，可能是网络拦住了。换个网络（比如手机流量）刷新页面再试。";
+  if(type==="browser-incompatible")
+    return "这个浏览器不支持联机，换个浏览器（比如 Safari / Chrome 最新版）再试。";
+  if(type==="unavailable-id")
+    return "房间号撞上了，正在换一个…";
+  if(context==="join")
+    return "加入失败：确认房间号正确、朋友还停留在房间页面，然后重试。校园网有时会拦联机，可以换手机流量试试。";
+  return "联机出了点问题，刷新页面重试一下；还是不行就换个网络。";
+}
+function sendNet(msg){
+  if(net.conn && net.conn.open){
+    try{ net.conn.send(msg); }catch(e){}
+  }
+}
+function sendInputSoon(){
+  if(net.role!=="guest" || !net.conn || !net.conn.open) return;
+  lastInputSentAt=performance.now();
+  sendNet({ t:"input", left:input.left, right:input.right, jumpHeld:input.jumpHeld,
+            jumpSeq:input.jumpSeq, useSeq:input.useSeq });
+}
+function destroyNet(){
+  net.token++;
+  net.intentionalClose=true;
+  try{ if(net.conn) net.conn.close(); }catch(e){}
+  try{ if(net.peer) net.peer.destroy(); }catch(e){}
+  net.role=null; net.peer=null; net.conn=null; net.code=""; net.oppName="";
+  net.myReady=false; net.oppReady=false; net.rtt=null; net.phase="room";
+  net.welcomed=false;
+  setTimeout(function(){ net.intentionalClose=false; },300);
+}
+function resetNetForNewAttempt(role){
+  destroyNet();
+  net.role=role;
+  net.winsHost=0; net.winsGuest=0;
+  net.intentionalClose=false;
+  return net.token;
+}
+
+function updateRoomUi(){
+  $("room-code").textContent=net.code||"------";
+  $("invite-link").value=net.code?inviteLink():"";
+  var hostIsMe=net.role==="host";
+  var hostName=hostIsMe?myName():(net.oppName||"房主");
+  var guestName=hostIsMe?(net.oppName||"") : myName();
+  var guestHere=hostIsMe?!!(net.conn&&net.conn.open&&net.oppName):net.welcomed;
+  $("host-name").textContent=hostName+(hostIsMe?"（你）":"");
+  $("guest-name").textContent=guestHere?guestName+(hostIsMe?"":"（你）"):"等朋友进来";
+  var hostReady=hostIsMe?net.myReady:net.oppReady;
+  var guestReady=hostIsMe?net.oppReady:net.myReady;
+  $("host-state").textContent=hostReady?"已准备 ✓":"还没准备";
+  $("guest-state").textContent=!guestHere?"还没人加入":(guestReady?"已准备 ✓":"还没准备");
+  $("player-host").classList.toggle("ready",!!hostReady);
+  $("player-guest").classList.toggle("ready",!!(guestHere&&guestReady));
+  var myWins=hostIsMe?net.winsHost:net.winsGuest;
+  var oppWins=hostIsMe?net.winsGuest:net.winsHost;
+  $("wins-line").textContent=(net.winsHost+net.winsGuest)>0
+    ?"胜场　你 "+myWins+" : "+oppWins+" 对方":"";
+  var readyBtn=$("btn-ready");
+  if(!guestHere){
+    readyBtn.disabled=true;
+    readyBtn.textContent=hostIsMe?"等朋友进来":"正在连接房主…";
+  } else {
+    readyBtn.disabled=false;
+    readyBtn.textContent=net.myReady?"已准备 ✓（点一下取消）":"我准备好了！";
+  }
+  $("ping-line").textContent=net.rtt!==null
+    ?"和对方的连接延迟约 "+Math.round(net.rtt)+" 毫秒"+(net.rtt>180?"，有点高，可能会卡":"，很顺畅")
+    :"";
+  updateResultReadyNote();
+}
+function broadcastLobby(){
+  if(net.role!=="host") return;
+  sendNet({ t:"lobby", phase:net.phase, hostName:myName(), guestName:net.oppName,
+            hostReady:net.myReady, guestReady:net.oppReady,
+            winsHost:net.winsHost, winsGuest:net.winsGuest });
+  updateRoomUi();
+}
+function maybeStartHostRace(){
+  if(net.role!=="host" || !net.conn || !net.conn.open) return;
+  if(!net.myReady || !net.oppReady) return;
+  if(race && !race.done && screen==="race") return;
+  net.phase="race";
+  var seed=Math.floor(Math.random()*2000000000)+1;
+  var startDelay=3500;
+  sendNet({ t:"start", seed:seed, startInMs:startDelay,
+            hostName:myName(), guestName:net.oppName,
+            winsHost:net.winsHost, winsGuest:net.winsGuest });
+  net.myReady=false; net.oppReady=false;
+  initRace("host",seed,1,net.oppName||"朋友",startDelay);
+}
+function toggleReady(){
+  ensureAudio();
+  net.myReady=!net.myReady;
+  if(net.role==="host"){
+    broadcastLobby();
+    maybeStartHostRace();
+  } else if(net.role==="guest"){
+    sendNet({ t:"ready", ready:net.myReady });
+    updateRoomUi();
+  }
+}
+
+function onGuestLeft(){
+  net.conn=null; net.oppName=""; net.oppReady=false; net.myReady=false; net.rtt=null;
+  if(screen==="race" && race && !race.done){
+    race.done=true;
+    $("disconnect-title").textContent="朋友断线了";
+    $("disconnect-detail").textContent="对方的连接断开了，这一局没法继续。可以回房间等 TA 用同一个房间号重新加入，或者先和电脑猪练一局。";
+    $("disconnect-overlay").classList.add("show");
+  } else if(screen==="race" && race && race.done){
+    setStatus("room-status","朋友离开了，可以等新朋友用同一个房间号加入。","");
+    net.phase="room"; race=null; showScreen("room"); updateRoomUi();
+  } else {
+    setStatus("room-status","朋友离开了，可以等新朋友用同一个房间号加入。","");
+    updateRoomUi();
+  }
+}
+function onHostLeft(){
+  var wasRacing=screen==="race"&&race&&!race.done;
+  var wasInRoom=screen==="room"||(screen==="race"&&race&&race.done);
+  destroyNet();
+  if(wasRacing){
+    race.done=true;
+    $("disconnect-title").textContent="房主断线了";
+    $("disconnect-detail").textContent="和房主的连接断开了，这一局没法继续。回主页重新加入或创建房间，或者先和电脑猪练一局。";
+    $("disconnect-overlay").classList.add("show");
+  } else {
+    race=null;
+    showScreen("home");
+    if(wasInRoom) setStatus("home-status","房主已经离开房间了。让朋友重新创建房间，再把新房间号发给你。","err");
+  }
+}
+
+function handleNetMessage(msg){
+  if(!msg || typeof msg.t!=="string") return;
+  if(net.role==="host"){
+    if(msg.t==="hello"){
+      net.oppName=String(msg.name||"朋友").slice(0,8);
+      net.oppReady=false;
+      sendNet({ t:"welcome", code:net.code, hostName:myName(), guestName:net.oppName,
+                winsHost:net.winsHost, winsGuest:net.winsGuest });
+      broadcastLobby();
+      setStatus("room-status","🎉 "+net.oppName+" 加入啦！两个人点「我准备好了」就开跑。","ok");
+      sfx.item();
+    } else if(msg.t==="ready"){
+      net.oppReady=!!msg.ready;
+      broadcastLobby();
+      maybeStartHostRace();
+    } else if(msg.t==="input"){
+      lastGuestInputAt=performance.now();
+      guestInputState.left=!!msg.left;
+      guestInputState.right=!!msg.right;
+      guestInputState.jumpHeld=!!msg.jumpHeld;
+      if(typeof msg.jumpSeq==="number"){
+        var dj=msg.jumpSeq-net.lastJumpSeq;
+        if(dj>0&&dj<10) guestInputState.jumpQueued+=dj;
+        net.lastJumpSeq=msg.jumpSeq;
+      }
+      if(typeof msg.useSeq==="number"){
+        var du=msg.useSeq-net.lastUseSeq;
+        if(du>0&&du<10) guestInputState.useQueued+=du;
+        net.lastUseSeq=msg.useSeq;
+      }
+    } else if(msg.t==="ping"){
+      sendNet({ t:"pong", ts:msg.ts });
+    } else if(msg.t==="pong"){
+      if(typeof msg.ts==="number") net.rtt=performance.now()-msg.ts;
+      if(screen==="room") updateRoomUi();
+    } else if(msg.t==="toLobby"){
+      backToRoomBoth();
+    } else if(msg.t==="leave"){
+      try{ net.conn.close(); }catch(e){}
+    }
+  } else if(net.role==="guest"){
+    if(msg.t==="welcome"){
+      net.welcomed=true;
+      net.oppName=String(msg.hostName||"房主").slice(0,8);
+      net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
+      setStatus("home-status","","");
+      setStatus("room-status","🎉 已加入 "+net.oppName+" 的房间！两个人点「我准备好了」就开跑。","ok");
+      showScreen("room");
+      updateRoomUi();
+      sfx.item();
+    } else if(msg.t==="lobby"){
+      net.oppName=String(msg.hostName||net.oppName||"房主").slice(0,8);
+      net.oppReady=!!msg.hostReady;
+      net.myReady=!!msg.guestReady;
+      net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
+      if(msg.phase==="room" && screen==="race"){
+        race=null;
+        showScreen("room");
+      }
+      updateRoomUi();
+    } else if(msg.t==="start"){
+      net.oppName=String(msg.hostName||"房主").slice(0,8);
+      net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
+      net.myReady=false; net.oppReady=false; net.phase="race";
+      var delay=msg.startInMs||3500;
+      if(net.rtt!==null) delay=Math.max(1200,delay-net.rtt/2);
+      input.jumpSeq=0; input.useSeq=0;
+      initRace("guest",msg.seed,2,net.oppName,delay);
+      sendInputSoon();
+    } else if(msg.t==="snap"){
+      applySnapshot(msg);
+    } else if(msg.t==="result"){
+      applyResult(msg);
+    } else if(msg.t==="ping"){
+      sendNet({ t:"pong", ts:msg.ts });
+    } else if(msg.t==="pong"){
+      if(typeof msg.ts==="number") net.rtt=performance.now()-msg.ts;
+      if(screen==="room") updateRoomUi();
+    } else if(msg.t==="full"){
+      destroyNet();
+      showScreen("home");
+      setStatus("home-status","这个房间已经有两个人啦。让朋友重新创建一个房间，或者你创建房间邀请 TA。","err");
+    } else if(msg.t==="bye"){
+      onHostLeft();
+    }
+  }
+}
+function applySnapshot(msg){
+  if(!race || race.mode!=="guest") return;
+  var now=performance.now();
+  race.authRaceMs=msg.raceMs; race.authAt=now;
+  race.paused=!!msg.paused;
+  race.oppSnapPrev=race.oppSnapCur;
+  race.oppSnapCur={ s:msg.host, at:now };
+  race.oppBerries=msg.host.b||0;
+  race.oppHeld=msg.host.held||null;
+  race.sharedItems=new Set();
+  for(var i=0;i<8;i++) if(msg.itemsMask&(1<<i)) race.sharedItems.add(i);
+  var auth=msg.guest;
+  if(auth){
+    var dx=auth.x-race.me.x, dy=auth.y-race.me.y;
+    if(Math.abs(dx)>160||Math.abs(dy)>160){
+      race.me.x=auth.x; race.me.y=auth.y; race.me.vx=auth.vx; race.me.vy=auth.vy;
+    } else {
+      race.me.x+=dx*0.35; race.me.y+=dy*0.35;
+    }
+    race.me.berries=auth.b||0;
+    race.me.heldItem=auth.held||null;
+    race.me.boostT=auth.boostT||0;
+    race.me.slowT=auth.slowT||0;
+    race.me.stun=auth.stun||0;
+    race.me.shieldT=auth.shieldT||0;
+    race.me.checkpointX=auth.cp||START_X;
+    race.me.taken=new Set(msg.guestTaken||[]);
+    updateItemButton();
+  }
+  (msg.events||[]).forEach(function(ev){
+    // Host events are from the host's point of view; flip who for guest.
+    var flipped={ k:ev.k, item:ev.item, result:ev.result,
+                  who:ev.who==="me"?"opp":"me" };
+    if(ev.k==="pickup"||ev.k==="use") handleItemEvent(flipped);
+    else if(ev.k==="shieldbreak"&&flipped.who==="me") handleItemEvent(flipped);
+    // jump/berry/respawn of my own pig already sounded via prediction
+  });
+}
+function applyResult(msg){
+  if(!race || race.mode!=="guest") return;
+  race.done=true;
+  net.winsHost=msg.winsHost||0; net.winsGuest=msg.winsGuest||0;
+  net.myReady=false; net.oppReady=false;
+  var iWon=msg.winner==="guest";
+  showResult(iWon,msg.reason,msg.raceMs,msg.guestBerries||0,msg.hostBerries||0);
+  if(iWon) sfx.win(); else sfx.lose();
+}
+function backToRoomBoth(){
+  if(net.role==="host"){
+    net.phase="room"; net.myReady=false; net.oppReady=false;
+    broadcastLobby();
+    race=null;
+    showScreen("room");
+    updateRoomUi();
+  } else if(net.role==="guest"){
+    sendNet({ t:"toLobby" });
+    net.myReady=false; net.oppReady=false;
+    race=null;
+    showScreen("room");
+    updateRoomUi();
+  }
+}
+
+function setupConn(conn){
+  conn.on("data",handleNetMessage);
+  conn.on("close",function(){
+    if(net.intentionalClose) return;
+    if(net.conn!==conn) return;
+    if(net.role==="host") onGuestLeft();
+    else if(net.role==="guest") onHostLeft();
+  });
+  conn.on("error",function(){
+    if(net.intentionalClose) return;
+    if(screen==="room") setStatus("room-status","连接有点不稳定，如果卡住就离开房间重新加入。","err");
+  });
+}
+
+function createRoom(){
+  ensureAudio();
+  var btn=$("btn-create");
+  btn.disabled=true;
+  setStatus("home-status","正在创建房间…","");
+  var token=resetNetForNewAttempt("host");
+  loadPeerJs().then(function(Peer){
+    if(token!==net.token) return;
+    var attempts=0;
+    function attempt(){
+      if(token!==net.token) return;
+      attempts++;
+      net.code=makeRoomCode();
+      var peer=new Peer(PEER_PREFIX+net.code.toLowerCase(),{ debug:0 });
+      net.peer=peer;
+      var opened=false;
+      var timer=setTimeout(function(){
+        if(opened||token!==net.token) return;
+        btn.disabled=false;
+        setStatus("home-status","创建房间超时：联机服务连不上。检查网络后重试，校园网可以换手机流量试试。","err");
+        destroyNet();
+      },15000);
+      peer.on("open",function(){
+        if(token!==net.token) return;
+        opened=true; clearTimeout(timer);
+        btn.disabled=false;
+        setStatus("home-status","","");
+        setStatus("room-status","房间创建好啦！把邀请链接或房间号发给朋友，等 TA 加入。","ok");
+        showScreen("room");
+        updateRoomUi();
+      });
+      peer.on("connection",function(conn){
+        if(net.conn && net.conn.open){
+          conn.on("open",function(){
+            try{ conn.send({ t:"full" }); }catch(e){}
+            setTimeout(function(){ try{ conn.close(); }catch(e){} },400);
+          });
+          return;
+        }
+        net.conn=conn;
+        net.lastJumpSeq=0; net.lastUseSeq=0;
+        setupConn(conn);
+        conn.on("open",function(){ updateRoomUi(); });
+      });
+      peer.on("error",function(err){
+        if(token!==net.token) return;
+        if(err&&err.type==="unavailable-id"&&attempts<6&&!opened){
+          try{ peer.destroy(); }catch(e){}
+          attempt();
+          return;
+        }
+        if(!opened){
+          clearTimeout(timer);
+          btn.disabled=false;
+          setStatus("home-status",friendlyError(err,"create"),"err");
+          destroyNet();
+        } else if(screen==="room"){
+          setStatus("room-status",friendlyError(err,"create"),"err");
+        }
+      });
+      peer.on("disconnected",function(){
+        // Signaling dropped but an open data channel keeps working; try to
+        // reconnect signaling so new friends can still find the room.
+        try{ peer.reconnect(); }catch(e){}
+      });
+    }
+    attempt();
+  }).catch(function(){
+    if(token!==net.token) return;
+    btn.disabled=false;
+    setStatus("home-status","联机组件没加载出来，可能是网络拦住了。刷新页面重试；单人练习不受影响，还能玩。","err");
+  });
+}
+
+function joinRoom(codeRaw){
+  ensureAudio();
+  var code=String(codeRaw||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+  if(code.length!==6){
+    setStatus("home-status","房间号是 6 位的，检查一下有没有输漏。","err");
+    return;
+  }
+  var btn=$("btn-join");
+  btn.disabled=true;
+  setStatus("home-status","正在加入房间 "+code+"…","");
+  var token=resetNetForNewAttempt("guest");
+  net.code=code;
+  loadPeerJs().then(function(Peer){
+    if(token!==net.token) return;
+    var peer=new Peer({ debug:0 });
+    net.peer=peer;
+    var settled=false;
+    var timer=setTimeout(function(){
+      if(settled||token!==net.token) return;
+      settled=true; btn.disabled=false;
+      setStatus("home-status","加入超时：没连上房主。确认朋友还停留在房间页面、房间号没错；校园网有时会拦联机，换手机流量试试。","err");
+      destroyNet();
+    },18000);
+    peer.on("open",function(){
+      if(token!==net.token) return;
+      var conn=peer.connect(PEER_PREFIX+code.toLowerCase(),{
+        reliable:true, serialization:"json",
+        metadata:{ name:myName() }
+      });
+      net.conn=conn;
+      setupConn(conn);
+      conn.on("open",function(){
+        if(token!==net.token) return;
+        sendNet({ t:"hello", name:myName() });
+        // Welcome message flips us into the room screen; guard with timer.
+        var welcomeTimer=setTimeout(function(){
+          if(net.welcomed||token!==net.token) return;
+          btn.disabled=false;
+          setStatus("home-status","连上了但房主没回应，可能是对方页面卡住了。让朋友刷新重新创建房间，再试一次。","err");
+          destroyNet();
+        },10000);
+        var check=setInterval(function(){
+          if(net.welcomed||token!==net.token){
+            clearInterval(check); clearTimeout(welcomeTimer);
+            settled=true; clearTimeout(timer); btn.disabled=false;
+          }
+        },200);
+      });
+    });
+    peer.on("error",function(err){
+      if(token!==net.token) return;
+      if(!net.welcomed){
+        settled=true; clearTimeout(timer); btn.disabled=false;
+        setStatus("home-status",friendlyError(err,"join"),"err");
+        destroyNet();
+      } else if(screen==="room"){
+        setStatus("room-status",friendlyError(err,"join"),"err");
+      }
+    });
+    peer.on("disconnected",function(){
+      try{ peer.reconnect(); }catch(e){}
+    });
+  }).catch(function(){
+    if(token!==net.token) return;
+    btn.disabled=false;
+    setStatus("home-status","联机组件没加载出来，可能是网络拦住了。刷新页面重试；单人练习不受影响，还能玩。","err");
+  });
+}
+
+// Ping loop for latency display.
+setInterval(function(){
+  if(net.conn&&net.conn.open) sendNet({ t:"ping", ts:performance.now() });
+},2000);
+// ---------------- UI wiring ----------------
+$("btn-create").addEventListener("click",createRoom);
+$("btn-join").addEventListener("click",function(){ joinRoom($("code-input").value); });
+$("btn-solo").addEventListener("click",startSolo);
+$("code-input").addEventListener("input",function(e){
+  e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);
+});
+$("code-input").addEventListener("keydown",function(e){
+  if(e.key==="Enter") joinRoom($("code-input").value);
+});
+$("name-input").addEventListener("input",function(){
+  if(screen==="room") updateRoomUi();
+});
+$("btn-ready").addEventListener("click",toggleReady);
+$("btn-leave-room").addEventListener("click",function(){
+  if(net.role==="guest") sendNet({ t:"leave" });
+  if(net.role==="host") sendNet({ t:"bye" });
+  destroyNet();
+  race=null;
+  showScreen("home");
+  setStatus("home-status","已离开房间。","");
+});
+$("btn-copy-link").addEventListener("click",function(){
+  copyText(inviteLink(),"邀请链接复制好啦，发给朋友，TA 点开就能加入。","room-status");
+});
+$("btn-copy-code").addEventListener("click",function(){
+  copyText(net.code,"房间号 "+net.code+" 复制好啦，发给朋友输入加入。","room-status");
+});
+$("btn-share").addEventListener("click",function(){
+  var text="来和我玩小香猪双人竞速！点链接就能联机，房间号 "+net.code;
+  if(navigator.share){
+    navigator.share({ title:"小香猪双人竞速", text:text, url:inviteLink() })
+      .catch(function(){});
+  } else {
+    copyText(text+" "+inviteLink(),"邀请文字复制好啦，粘贴发给朋友吧。","room-status");
+  }
+});
+$("btn-rematch").addEventListener("click",function(){
+  ensureAudio();
+  if(!race) return;
+  if(race.mode==="solo"){ startSolo(); return; }
+  toggleReady();
+  updateResultReadyNote();
+});
+$("btn-result-room").addEventListener("click",function(){
+  ensureAudio();
+  backToRoomBoth();
+});
+$("btn-result-home").addEventListener("click",function(){
+  if(net.role==="guest") sendNet({ t:"leave" });
+  if(net.role==="host") sendNet({ t:"bye" });
+  destroyNet();
+  race=null;
+  showScreen("home");
+});
+$("btn-exit-race").addEventListener("click",function(){
+  if(net.role==="guest") sendNet({ t:"leave" });
+  if(net.role==="host") sendNet({ t:"bye" });
+  destroyNet();
+  race=null;
+  showScreen("home");
+});
+$("btn-disconnect-solo").addEventListener("click",function(){
+  destroyNet();
+  startSolo();
+});
+$("btn-disconnect-home").addEventListener("click",function(){
+  // Host may still be listening for a rejoin; leaving home closes the room.
+  destroyNet();
+  race=null;
+  showScreen("home");
+});
+document.addEventListener("pointerdown",ensureAudio,{ once:true });
+
+// ---------------- home hero animation ----------------
+var heroCanvas=$("hero-canvas"), heroCtx=heroCanvas.getContext("2d");
+function drawHero(now){
+  var w=760,h=250,t=now/1000;
+  var sky=heroCtx.createLinearGradient(0,0,0,h);
+  sky.addColorStop(0,"#aee7ff"); sky.addColorStop(1,"#fff3e2");
+  heroCtx.fillStyle=sky; heroCtx.fillRect(0,0,w,h);
+  heroCtx.fillStyle="#ffd93d";
+  heroCtx.beginPath(); heroCtx.arc(w-70,52,30,0,Math.PI*2); heroCtx.fill();
+  heroCtx.fillStyle="rgba(255,255,255,0.92)";
+  for(var i=0;i<5;i++){
+    var cx=((i*210+60-t*18)%(w+240)+(w+240))%(w+240)-120;
+    var cy=44+(i%3)*26;
+    heroCtx.beginPath();
+    heroCtx.ellipse(cx,cy,42,16,0,0,Math.PI*2);
+    heroCtx.ellipse(cx-28,cy+6,28,12,0,0,Math.PI*2);
+    heroCtx.ellipse(cx+30,cy+6,30,13,0,0,Math.PI*2);
+    heroCtx.fill();
+  }
+  heroCtx.fillStyle="#93d67e";
+  heroCtx.beginPath(); heroCtx.moveTo(0,h);
+  for(var sx=0;sx<=w;sx+=24){
+    heroCtx.lineTo(sx,196-30*(0.55+0.45*Math.sin((sx+t*60)*0.008)));
+  }
+  heroCtx.lineTo(w,h); heroCtx.closePath(); heroCtx.fill();
+  heroCtx.fillStyle="#c98d5e"; heroCtx.fillRect(0,214,w,h-214);
+  heroCtx.fillStyle="#7ecb6f"; roundRect(heroCtx,-4,206,w+8,18,9); heroCtx.fill();
+  for(var b=0;b<4;b++){
+    var bx=((b*220+140-t*150)%(w+160)+(w+160))%(w+160)-80;
+    drawStrawberry(heroCtx,bx,182,t);
+  }
+  var phase=t*11;
+  var pig1x=250+Math.sin(t*0.9)*36;
+  var pig2x=430+Math.sin(t*0.9+2.2)*42;
+  drawPig(heroCtx,pig2x,214,1,phase+2,false,PIG_LOOKS[1],0,1,null);
+  drawPig(heroCtx,pig1x,214,1,phase,false,PIG_LOOKS[0],0,1,null);
+}
+
+// ---------------- main loop ----------------
+var lastFrameAt=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt=clamp((now-lastFrameAt)/1000,0,0.1);
+  lastFrameAt=now;
+  if(screen==="race" && race){
+    stepRace(now,dt);
+    // Guest input heartbeat so the host knows the stream is alive.
+    if(race.mode==="guest" && now-lastInputSentAt>100) sendInputSoon();
+  } else if(screen==="home"){
+    drawHero(now);
+  }
+}
+requestAnimationFrame(frame);
+
+// ---------------- invite link entry ----------------
+(function initFromUrl(){
+  var code="";
+  try{
+    var params=new URLSearchParams(window.location.search);
+    code=(params.get("room")||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+    if(!code && window.location.hash){
+      var m=window.location.hash.match(/room=([A-Za-z0-9]+)/);
+      if(m) code=m[1].toUpperCase();
+    }
+  }catch(e){}
+  if(code.length===6){
+    $("code-input").value=code;
+    setStatus("home-status","🎉 朋友邀请你加入房间 "+code+"，正在自动加入…（昵称可以在上面改，改完重新点加入也行）","ok");
+    setTimeout(function(){
+      if(screen==="home" && !net.peer) joinRoom(code);
+    },700);
+  }
+})();
+</script>
+</body>
+</html>
