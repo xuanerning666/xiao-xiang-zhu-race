@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
 <title>小香猪双人竞速 · 联机版</title>
@@ -30,6 +30,19 @@
     padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
   }
   button{font:inherit;cursor:pointer;border:0}
+  /* No double-tap zoom / long-press menu while playing. "manipulation"
+     still allows scrolling the home & lobby pages; the race stage and its
+     buttons use touch-action:none further below. Text fields stay
+     selectable so a room code / invite link can still be pasted. */
+  html{touch-action:manipulation;overscroll-behavior-y:none}
+  body{touch-action:manipulation;overscroll-behavior-y:none;
+    -webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  button,summary{ touch-action:manipulation;-webkit-touch-callout:none;
+    -webkit-user-select:none;user-select:none}
+  input,textarea{ touch-action:manipulation;-webkit-touch-callout:default;
+    -webkit-user-select:text;user-select:text}
+  canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  .hero canvas{touch-action:manipulation}
   button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
   .screen{display:none}
   .screen.active{display:block}
@@ -98,7 +111,7 @@
     margin:6px 0 2px;color:var(--pink-deep)}
   .room-code-label{text-align:center;color:var(--dim);font-weight:800;font-size:13px}
   .link-row{display:flex;gap:10px;margin-top:14px}
-  .link-row input{flex:1;min-width:0;font-size:13.5px;font-weight:600}
+  .link-row input{flex:1;min-width:0;font-size:16px;font-weight:600}
   .link-row .btn{flex:0 0 auto;width:auto;padding:12px 18px}
   .players{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
   .player{border:2px solid var(--line);border-radius:16px;padding:14px 10px;text-align:center;background:var(--input-bg)}
@@ -109,9 +122,9 @@
   .player.ready .ps{color:var(--green)}
   .wins-line{text-align:center;font-weight:900;margin-top:12px;font-size:15px}
   /* ---- race ---- */
-  #screen-race{position:fixed;inset:0;background:#aee7ff;overflow:hidden;z-index:10}
+  #screen-race{position:fixed;inset:0;background:#aee7ff;overflow:hidden;z-index:10;touch-action:none;overscroll-behavior:none}
   #stage{position:absolute;left:0;top:0;overflow:hidden;background:#aee7ff;touch-action:none}
-  #game-canvas{display:block;width:100%;height:100%}
+  #game-canvas{display:block;width:100%;height:100%;touch-action:none}
   .hud{position:absolute;left:0;right:0;top:0;padding:8px 14px 0;pointer-events:none;color:#4a2c35}
   .hud-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;
     font-size:14px;font-weight:900;text-shadow:0 1px 0 rgba(255,255,255,.75)}
@@ -146,7 +159,7 @@
   .touch{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;
     justify-content:space-between;padding:0 18px 14px;pointer-events:none}
   .touch .cluster{display:flex;gap:12px;align-items:flex-end}
-  .tbtn{pointer-events:auto;user-select:none;-webkit-user-select:none;touch-action:none;
+  .tbtn{pointer-events:auto;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;
     display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:50%;
     background:rgba(255,255,255,.82);color:#4a2c35;font-weight:900;
     box-shadow:0 5px 16px rgba(74,44,53,.22);border:2px solid rgba(255,255,255,.9)}
@@ -163,7 +176,7 @@
     padding:18px;background:rgba(74,44,53,.28);z-index:5}
   .overlay.show{display:flex}
   .overlay-card{background:#fff;color:#4a2c35;border-radius:22px;padding:22px 20px;width:100%;
-    max-width:440px;max-height:92%;overflow:auto;text-align:center;box-shadow:0 18px 44px rgba(74,44,53,.35)}
+    max-width:440px;max-height:92%;overflow:auto;touch-action:pan-y;text-align:center;box-shadow:0 18px 44px rgba(74,44,53,.35)}
   .overlay-card h2{margin:0;font-size:clamp(24px,6vw,34px);font-weight:900;line-height:1.25}
   .overlay-card p{margin:10px 0 0;color:#8a6a72;font-size:14.5px;font-weight:700;line-height:1.6}
   .overlay-card .btn{margin-top:16px}
@@ -355,6 +368,60 @@
 
 <script>
 "use strict";
+/* ---- stop double-tap / pinch zoom & long-press menus (mobile web game) ----
+   CSS touch-action + the viewport lock handle most browsers; these guards
+   cover iOS Safari (which ignores user-scalable=no) and older webviews.
+   Single taps, page scrolling and pasting into text fields are untouched:
+   the double-tap guard only preventDefault()s the *second* quick touchend,
+   and race controls already act on pointerdown, so rapid jump/item taps
+   still register. Click-based buttons outside the race are exempt so a
+   fast second tap on e.g. 加入房间 is never swallowed. */
+(function(){
+  function closest(el,sel){ return (el && el.closest) ? el.closest(sel) : null; }
+  function isTextField(el){ return !!closest(el,"input,textarea,[contenteditable='true']"); }
+  ["gesturestart","gesturechange","gestureend"].forEach(function(ev){
+    document.addEventListener(ev,function(e){ e.preventDefault(); },{passive:false});
+  });
+  document.addEventListener("dblclick",function(e){
+    if(!isTextField(e.target)) e.preventDefault();
+  });
+  document.addEventListener("contextmenu",function(e){
+    if(!isTextField(e.target)) e.preventDefault();
+  });
+  document.addEventListener("selectstart",function(e){
+    if(!isTextField(e.target)) e.preventDefault();
+  });
+  document.addEventListener("dragstart",function(e){
+    if(!isTextField(e.target)) e.preventDefault();
+  });
+  /* Pinch: a second finger never starts a browser zoom — unless every
+     finger is on a race control (holding ▶ while tapping 跳 is gameplay,
+     and touch-action:none on those buttons already blocks the gesture). */
+  function allOnControls(e){
+    if(!e.touches.length) return false;
+    for(var i=0;i<e.touches.length;i++){
+      if(!closest(e.touches[i].target,".tbtn")) return false;
+    }
+    return true;
+  }
+  document.addEventListener("touchstart",function(e){
+    if(e.touches.length>1 && !allOnControls(e)) e.preventDefault();
+  },{passive:false});
+  document.addEventListener("touchmove",function(e){
+    if((e.touches.length>1 && !allOnControls(e)) || (e.scale && e.scale!==1)) e.preventDefault();
+  },{passive:false});
+  /* Double-tap: swallow the zoom trigger on the second quick tap. */
+  var lastTouchEnd=0;
+  document.addEventListener("touchend",function(e){
+    var now=Date.now(), el=e.target;
+    var inRace=!!closest(el,"#screen-race");
+    var exempt=isTextField(el)
+      || !!closest(el,".hud-btn,.overlay button,summary,a")
+      || (!inRace && !!closest(el,"button"));
+    if(!exempt && now-lastTouchEnd<=350) e.preventDefault();
+    lastTouchEnd=now;
+  },{passive:false});
+})();
 /* =====================================================================
    小香猪双人竞速 · 联机版（单文件静态页，可直接放到 GitHub Pages）
    联机方式：优先走自有 Cloudflare Worker 中继（WebSocket，无限速），
