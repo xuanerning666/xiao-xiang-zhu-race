@@ -1459,7 +1459,7 @@ function sendSnapshot(events,force){
   // connection to about 10 messages/sec and silently drop the excess,
   // so stay at ~9/sec (110ms) there; the guest extrapolates + smooths
   // between snapshots either way.
-  var snapGap=net.transport==="cf"?50:110;
+  var snapGap=net.transport==="cf"?50:(net.transport==="tcb"?80:110);
   if(!force && now-race.lastSnapSentAt<snapGap) return;
   race.lastSnapSentAt=now;
   var itemsMask=0;
@@ -1957,6 +1957,7 @@ function stepRace(now,dt){
    延迟靠客人端预测+平滑吸收（见文件头）。 */
 var CF_RELAY_BASE="wss://pig-race.xuanerning666.workers.dev/room/";
 var BROKERS=[
+  { name:"腾讯云",    kind:"tcb" },
   { name:"专属中继",  kind:"cf" },
   { name:"EMQX国内",  url:"wss://broker-cn.emqx.io:8084/mqtt" },
   { name:"EMQX全球",  url:"wss://broker.emqx.io:8084/mqtt" },
@@ -2242,6 +2243,90 @@ function wsRelayClient(code,role,onMessage,onDrop){
   return api;
 }
 
+
+/* Tencent CloudBase relay: each player writes own doc in rooms collection,
+   watches opponent doc. Hosted on tcloudbaseapp domain (allowed by default). */
+var TCB_ENV="vitreous-prawn-d1g6hot4he1689e61";
+var tcbSdkPromise=null;
+function loadTcbSdk(){
+  if(window.cloudbase) return Promise.resolve(window.cloudbase);
+  if(tcbSdkPromise) return tcbSdkPromise;
+  tcbSdkPromise=new Promise(function(resolve,reject){
+    var sc=document.createElement("script");
+    sc.src="https://static.cloudbase.net/cloudbase-js-sdk/latest/cloudbase.full.js";
+    sc.onload=function(){ window.cloudbase?resolve(window.cloudbase):reject(new Error("腾讯云SDK加载失败")); };
+    sc.onerror=function(){ reject(new Error("腾讯云SDK加载失败")); };
+    document.head.appendChild(sc);
+  });
+  return tcbSdkPromise;
+}
+function tcbClient(code,role,onMessage,onDrop){
+  var connected=false, closed=false, watcher=null, db=null, seq=0, lastSeq=-1;
+  var writing=false, pending=null;
+  var opp=role==="host"?"guest":"host";
+  var myDocId=code+"_"+role;
+  function flush(){
+    if(writing || !pending || !db) return;
+    var item=pending; pending=null; writing=true;
+    db.collection("rooms").doc(myDocId).set(item).then(function(){
+      writing=false; flush();
+    }).catch(function(){ writing=false; flush(); });
+  }
+  var api={
+    connect:function(timeoutMs){
+      return Promise.race([
+        loadTcbSdk().then(function(cb){
+          var app=cb.init({env:TCB_ENV});
+          var auth=app.auth();
+          var login;
+          if(auth.signInAnonymously) login=auth.signInAnonymously();
+          else login=auth.anonymousAuthProvider().signIn();
+          return Promise.resolve(login).then(function(){ db=app.database(); });
+        }).then(function(){
+          return db.collection("rooms").doc(myDocId).set(
+            {code:code,role:role,seq:0,payload:"",ts:Date.now()});
+        }).then(function(){ connected=true; }),
+        new Promise(function(_,reject){ setTimeout(function(){reject(new Error("连接超时"));},timeoutMs); })
+      ]);
+    },
+    subscribe:function(topic,timeoutMs){
+      if(!connected) return Promise.reject(new Error("还没连上腾讯云"));
+      return new Promise(function(resolve){
+        var done=false;
+        watcher=db.collection("rooms").where({code:code,role:opp}).watch({
+          onChange:function(snap){
+            if(!done){ done=true; resolve(); }
+            var docs=snap&&snap.docs?snap.docs:[];
+            if(!docs.length) return;
+            var d=docs[0];
+            if(!d.payload || d.seq===lastSeq) return;
+            if(d.ts && Date.now()-d.ts>60000) return;
+            lastSeq=d.seq;
+            var obj=null; try{ obj=JSON.parse(d.payload); }catch(e){}
+            if(obj) onMessage(obj);
+          },
+          onError:function(){ if(!done){ done=true; resolve(); } if(!closed) onDrop(); }
+        });
+        setTimeout(function(){ if(!done){ done=true; resolve(); } },timeoutMs||3000);
+      });
+    },
+    publish:function(topic,text){
+      if(!connected) return false;
+      seq++;
+      pending={code:code,role:role,seq:seq,payload:text,ts:Date.now()};
+      flush();
+      return true;
+    },
+    maybePing:function(){},
+    close:function(){
+      closed=true; connected=false;
+      try{ if(watcher&&watcher.close) watcher.close(); }catch(e){}
+    },
+    isConnected:function(){ return connected; }
+  };
+  return api;
+}
+
 function topicFor(dir){ return "xxz-pig-race/v1/"+net.code+"/"+dir; }
 function pubTopic(){ return topicFor(net.role==="host"?"h2g":"g2h"); }
 function subTopic(){ return topicFor(net.role==="host"?"g2h":"h2g"); }
@@ -2269,7 +2354,7 @@ function oneWayMs(){
 function sendInputSoon(){
   if(net.role!=="guest" || !net.client || !net.client.isConnected()) return;
   var now=performance.now();
-  var wait=(net.transport==="cf"?33:55)-(now-lastInputSentAt);
+  var wait=((net.transport==="cf"||net.transport==="tcb")?33:55)-(now-lastInputSentAt);
   if(wait<=0){
     lastInputSentAt=now;
     sendNet({ t:"input", left:input.left, right:input.right, jumpHeld:input.jumpHeld,
@@ -2324,6 +2409,7 @@ function brokerOrderFrom(idx){
 }
 function makeRelayClient(idx,onMessage,onDrop){
   var broker=BROKERS[idx];
+  if(broker.kind==="tcb") return tcbClient(net.code,net.role,onMessage,onDrop);
   if(broker.kind==="cf") return wsRelayClient(net.code,net.role,onMessage,onDrop);
   return mqttClient(broker.url,onMessage,onDrop);
 }
@@ -2345,7 +2431,7 @@ function connectBroker(idx,token){
   }).then(function(){
     if(token!==net.token){ client.close(); throw new Error("已取消"); }
     net.client=client; net.brokerIdx=idx; net.brokerName=broker.name;
-    net.transport=broker.kind==="cf"?"cf":"mqtt";
+    net.transport=broker.kind||"mqtt";
     return client;
   }).catch(function(err){
     try{ client.close(); }catch(e){}
@@ -2364,13 +2450,13 @@ function closeStandby(){
   if(c){ try{ c.close(); }catch(e){} }
 }
 async function startHostStandby(){
-  if(net.role!=="host" || net.transport!=="cf" || net.peerId) return;
+  if(net.role!=="host" || (net.transport!=="cf"&&net.transport!=="tcb") || net.peerId) return;
   if(net.standbyClient || net.standbyStarting) return;
   net.standbyStarting=true;
   var token=net.token;
   try{
-    for(var i=1;i<BROKERS.length;i++){
-      if(token!==net.token || net.role!=="host" || net.transport!=="cf" ||
+    for(var i=2;i<BROKERS.length;i++){
+      if(token!==net.token || net.role!=="host" || (net.transport!=="cf"&&net.transport!=="tcb") ||
          net.peerId || net.standbyClient) return;
       var idx=i;
       var client=makeRelayClient(idx,function(msg){
@@ -2394,7 +2480,7 @@ async function startHostStandby(){
         try{ client.close(); }catch(e){}
         continue;
       }
-      if(token!==net.token || net.role!=="host" || net.transport!=="cf" ||
+      if(token!==net.token || net.role!=="host" || (net.transport!=="cf"&&net.transport!=="tcb") ||
          net.peerId || net.standbyClient){
         try{ client.close(); }catch(e){}
         return;
@@ -3221,7 +3307,7 @@ function frame(now){
     stepRace(now,dt);
     // Guest input heartbeat so the host knows the stream is alive.
     if(race.mode==="guest" && !race.done &&
-       now-lastInputSentAt>(net.transport==="cf"?200:350)) sendInputSoon();
+       now-lastInputSentAt>((net.transport==="cf"||net.transport==="tcb")?200:350)) sendInputSoon();
   } else if(screen==="home"){
     drawHero(now);
   }
