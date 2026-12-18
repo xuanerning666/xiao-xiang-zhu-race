@@ -1926,8 +1926,8 @@ function stepRace(now,dt){
     } else if(clockMs>1500){
       race.offMe=race.me.x<race.camX-36?race.offMe+dt:Math.max(0,race.offMe-dt*2);
       race.offOpp=race.opp.x<race.camX-36?race.offOpp+dt:Math.max(0,race.offOpp-dt*2);
-      if(race.offMe>0.9 || race.offOpp>0.9){
-        finishAuthoritative(race.offOpp>0.9?"me":"opp","left_behind",clockMs);
+      if(race.offMe>2.5 || race.offOpp>2.5){
+        finishAuthoritative(race.offOpp>2.5?"me":"opp","left_behind",clockMs);
       }
     }
   }
@@ -1956,7 +1956,9 @@ function stepRace(now,dt){
    断线后自动重连/换中继继续找，界面上会显示连的是哪个中继、卡在哪一步。
    延迟靠客人端预测+平滑吸收（见文件头）。 */
 var CF_RELAY_BASE="wss://pig-race.xuanerning666.workers.dev/room/";
+var TC_RELAY_BASE="wss://pig-relay-367882-10-1564008656.sh.run.tcloudbase.com/room/";
 var BROKERS=[
+  { name:"腾讯服务器", kind:"cf", base:"tc" },
   { name:"腾讯云",    kind:"tcb" },
   { name:"专属中继",  kind:"cf" },
   { name:"EMQX国内",  url:"wss://broker-cn.emqx.io:8084/mqtt" },
@@ -2176,7 +2178,7 @@ function mqttClient(url,onMessage,onDrop){
    publish() ignores the MQTT topic. The worker forwards every message
    to the other connection in the room and sends peer-joined/peer-left
    notices, which handleNetMessage deals with. */
-function wsRelayClient(code,role,onMessage,onDrop){
+function wsRelayClient(code,role,onMessage,onDrop,base){
   var ws=null;
   var connected=false, established=false, closed=false, dropFired=false;
   var lastSentAt=0;
@@ -2198,7 +2200,7 @@ function wsRelayClient(code,role,onMessage,onDrop){
           if(settled) return; settled=true; clearTimeout(timer);
           reject(new Error(msg));
         }
-        try{ ws=new WebSocket(CF_RELAY_BASE+encodeURIComponent(code)+"?role="+role); }
+        try{ ws=new WebSocket((base==="tc"?TC_RELAY_BASE:CF_RELAY_BASE)+encodeURIComponent(code)+"?role="+role); }
         catch(e){ fail("浏览器不支持 WebSocket"); return; }
         ws.onopen=function(){
           if(settled) return; settled=true; clearTimeout(timer);
@@ -2410,7 +2412,7 @@ function brokerOrderFrom(idx){
 function makeRelayClient(idx,onMessage,onDrop){
   var broker=BROKERS[idx];
   if(broker.kind==="tcb") return tcbClient(net.code,net.role,onMessage,onDrop);
-  if(broker.kind==="cf") return wsRelayClient(net.code,net.role,onMessage,onDrop);
+  if(broker.kind==="cf") return wsRelayClient(net.code,net.role,onMessage,onDrop,broker.base);
   return mqttClient(broker.url,onMessage,onDrop);
 }
 /* Connect to one relay (own CF relay first, then MQTT brokers) and
@@ -2455,7 +2457,7 @@ async function startHostStandby(){
   net.standbyStarting=true;
   var token=net.token;
   try{
-    for(var i=2;i<BROKERS.length;i++){
+    for(var i=3;i<BROKERS.length;i++){
       if(token!==net.token || net.role!=="host" || (net.transport!=="cf"&&net.transport!=="tcb") ||
          net.peerId || net.standbyClient) return;
       var idx=i;
