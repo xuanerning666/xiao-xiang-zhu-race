@@ -1957,6 +1957,15 @@ function stepRace(now,dt){
    延迟靠客人端预测+平滑吸收（见文件头）。 */
 var CF_RELAY_BASE="wss://pig-race.xuanerning666.workers.dev/room/";
 var TC_RELAY_BASE="wss://pig-relay-367882-10-1564008656.sh.run.tcloudbase.com/room/";
+/* 腾讯云托管闲置时会休眠，第一次连接要等它醒（2026-12-19实测冷启动约58秒，期间返回503）。
+   页面一打开就先 ping 它唤醒，等用户填好名字点创建时基本已经醒了。 */
+(function warmUpTcRelay(tries){
+  try{
+    fetch("https://pig-relay-367882-10-1564008656.sh.run.tcloudbase.com/health",{mode:"no-cors",cache:"no-store"})
+      .then(function(){ if(tries<10) setTimeout(function(){warmUpTcRelay(tries+1);},8000); })
+      .catch(function(){ if(tries<12) setTimeout(function(){warmUpTcRelay(tries+1);},5000); });
+  }catch(e){}
+})(0);
 var BROKERS=[
   { name:"腾讯服务器", kind:"cf", base:"tc" },
   { name:"腾讯云",    kind:"tcb" },
@@ -2419,26 +2428,35 @@ function makeRelayClient(idx,onMessage,onDrop){
    subscribe to this role's room topic (a no-op on the CF relay). */
 function connectBroker(idx,token){
   var broker=BROKERS[idx];
-  var client=makeRelayClient(idx,handleNetMessage,function(){
-    if(token!==net.token || net.intentionalClose) return;
-    if(net.client===client) net.client=null;
-    if(net.state==="online"){
-      if(net.role==="host"){ closeStandby(); hostReconnect(); }
-      else if(net.role==="guest") guestSearch();
-    }
-    // connecting/searching/reconnecting loops notice net.client===null themselves
-  });
-  return client.connect(5500).then(function(){
-    return client.subscribe(subTopic(),3000);
-  }).then(function(){
-    if(token!==net.token){ client.close(); throw new Error("已取消"); }
-    net.client=client; net.brokerIdx=idx; net.brokerName=broker.name;
-    net.transport=broker.kind||"mqtt";
-    return client;
-  }).catch(function(err){
-    try{ client.close(); }catch(e){}
-    throw err;
-  });
+  /* 腾讯服务器休眠时第一次连接会直接被503拒绝，要反复重试等它醒，
+     最多等约70秒；其他中继失败就立刻换下一个。 */
+  var deadline=Date.now()+(broker.base==="tc"?70000:0);
+  function attempt(){
+    var client=makeRelayClient(idx,handleNetMessage,function(){
+      if(token!==net.token || net.intentionalClose) return;
+      if(net.client===client) net.client=null;
+      if(net.state==="online"){
+        if(net.role==="host"){ closeStandby(); hostReconnect(); }
+        else if(net.role==="guest") guestSearch();
+      }
+      // connecting/searching/reconnecting loops notice net.client===null themselves
+    });
+    return client.connect(broker.base==="tc"?75000:5500).then(function(){
+      return client.subscribe(subTopic(),3000);
+    }).then(function(){
+      if(token!==net.token){ client.close(); throw new Error("已取消"); }
+      net.client=client; net.brokerIdx=idx; net.brokerName=broker.name;
+      net.transport=broker.kind||"mqtt";
+      return client;
+    }).catch(function(err){
+      try{ client.close(); }catch(e){}
+      if(broker.base==="tc" && token===net.token && !net.intentionalClose && Date.now()<deadline){
+        return sleep(2500).then(attempt);
+      }
+      throw err;
+    });
+  }
+  return attempt();
 }
 /* Host standby: while the host waits on the own CF relay, also listen on
    the first reachable public MQTT broker. If the friend's network can't
@@ -2534,7 +2552,7 @@ async function createRoom(){
   var results=[];
   for(var i=0;i<BROKERS.length;i++){
     if(token!==net.token) return;
-    setStatus("home-status","正在创建房间：连接中继服务器（"+(i+1)+"/"+BROKERS.length+"）"+BROKERS[i].name+"…","");
+    setStatus("home-status","正在创建房间：连接中继服务器（"+(i+1)+"/"+BROKERS.length+"）"+BROKERS[i].name+(BROKERS[i].base==="tc"?"（第一次要等服务器醒，约一分钟，别关页面）":"")+"…","");
     try{
       await connectBroker(i,token);
     }catch(err){
@@ -2575,7 +2593,7 @@ async function joinRoom(codeRaw){
   var results=[];
   for(var i=0;i<BROKERS.length;i++){
     if(token!==net.token) return;
-    setStatus("home-status","正在加入房间 "+code+"：连接中继服务器（"+(i+1)+"/"+BROKERS.length+"）"+BROKERS[i].name+"…","");
+    setStatus("home-status","正在加入房间 "+code+"：连接中继服务器（"+(i+1)+"/"+BROKERS.length+"）"+BROKERS[i].name+(BROKERS[i].base==="tc"?"（第一次要等服务器醒，约一分钟，别关页面）":"")+"…","");
     try{
       await connectBroker(i,token);
     }catch(err){
